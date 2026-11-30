@@ -1,0 +1,44 @@
+// Post-build check run by `prepack`: the built package resolves the way the
+// browser boundary needs, using Node's self-reference to "@zarpa/sdk".
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+let failed = false;
+
+function run(label, args, code, expectOk) {
+  const r = spawnSync(process.execPath, [...args, '--input-type=module', '-e', code], { cwd: root, encoding: 'utf8' });
+  const ok = r.status === 0;
+  if (ok !== expectOk) {
+    failed = true;
+    console.error(`FAIL ${label}\n${r.stdout}${r.stderr}`);
+  } else {
+    console.log(`ok   ${label}`);
+  }
+}
+
+run('"." exposes the browser helpers', [], `const m = await import('@zarpa/sdk'); if (typeof m.readPublicConfig !== 'function' || typeof m.collection !== 'function') process.exit(1);`, true);
+run('"./server" exposes the server helpers in Node', [], `const m = await import('@zarpa/sdk/server'); if (typeof m.createServerClient !== 'function' || typeof m.userFromJwt !== 'function') process.exit(1);`, true);
+run('"./server" refuses to load under the browser condition', ['--conditions=browser'], `await import('@zarpa/sdk/server');`, false);
+
+// Walk the browser entry's relative imports in dist: none may reach server code or node-appwrite.
+const seen = new Set();
+const queue = ['index.js'];
+while (queue.length) {
+  const f = queue.pop();
+  if (seen.has(f)) continue;
+  seen.add(f);
+  const src = readFileSync(join(root, 'dist', f), 'utf8');
+  for (const [, spec] of src.matchAll(/(?:from|import)\s*['"]([^'"]+)['"]/g)) {
+    if (/node-appwrite|server/.test(spec)) {
+      failed = true;
+      console.error(`FAIL dist/${f} imports ${spec}`);
+    }
+    if (spec.startsWith('./')) queue.push(spec.slice(2));
+  }
+}
+console.log(`ok   browser entry graph: ${[...seen].sort().join(', ')}`);
+
+process.exit(failed ? 1 : 0);
