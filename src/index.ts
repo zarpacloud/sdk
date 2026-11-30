@@ -2,7 +2,7 @@
 // node-appwrite; server helpers live in "@zarpa/sdk/server".
 import { Account, Client, Databases, Storage } from 'appwrite';
 import { ZarpaConfigError } from './errors.js';
-import type { ZarpaPublicConfig } from './config.js';
+import { normalizeEndpoint, type ZarpaPublicConfig } from './config.js';
 
 export { ID, Permission, Query, Role } from 'appwrite';
 export type { Models } from 'appwrite';
@@ -30,6 +30,8 @@ export function createBrowserClient(cfg: ZarpaPublicConfig): ZarpaBrowserClient 
     // A server config passed here would put the key into client-side code.
     throw new ZarpaConfigError('createBrowserClient got a config with apiKey; pass readPublicConfig(...) instead.');
   }
-  const client = new Client().setEndpoint(cfg.endpoint).setProject(cfg.projectId);
+  // Re-checked here: a hand-built config must not talk to a remote host over plain http.
+  const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
+  const client = new Client().setEndpoint(endpoint).setProject(cfg.projectId);
   return { client, account: new Account(client), databases: new Databases(client), storage: new Storage(client) };
 }

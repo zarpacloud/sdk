@@ -55,7 +55,7 @@ function requiredId(env: EnvLike, name: string): string {
  * Normalizes an endpoint to `<base>/v1`. Plain `http` is allowed only for
  * loopback hosts: anywhere else sessions, JWTs and keys would travel in clear text.
  */
-export function normalizeEndpoint(raw: string, name = PUBLIC_ENV.endpoint): string {
+export function normalizeEndpoint(raw: string, name: string = PUBLIC_ENV.endpoint): string {
   let url: URL;
   try {
     url = new URL(raw.trim());

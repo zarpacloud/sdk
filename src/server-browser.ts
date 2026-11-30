@@ -4,4 +4,4 @@
 // into a build error; other bundlers get the runtime throws below.
 import 'server-only';
 
-throw new Error('@zarpa/sdk/server is server-only. Import it from server code (route handlers, server components, scripts), never from client code.');
+throw new Error('@zarpa/sdk/server is server-only. Import it from Node.js server code (route handlers, server components, scripts), never from client code or the Edge runtime (use the Node.js runtime there).');

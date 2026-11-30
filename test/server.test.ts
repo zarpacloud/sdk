@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { format, inspect } from 'node:util';
 import { describe, expect, test, vi } from 'vitest';
 import { ZarpaConfigError, ZarpaError, type ZarpaPublicConfig } from '../src/index.js';
 import { createServerClient, readServerConfig, userFromJwt } from '../src/server.js';
@@ -14,7 +15,10 @@ const pub: ZarpaPublicConfig = { endpoint: 'https://api.zarpa.run/v1', projectId
 
 describe('readServerConfig', () => {
   test('reads the key next to the public config', () => {
-    expect(cfg).toEqual({ ...pub, apiKey: 'zk_secret' });
+    expect(cfg.apiKey).toBe('zk_secret');
+    expect(cfg.endpoint).toBe(pub.endpoint);
+    expect(cfg.projectId).toBe(pub.projectId);
+    expect(cfg.databaseId).toBe(pub.databaseId);
   });
 
   test('refuses a public api key', () =>
@@ -29,11 +33,59 @@ describe('readServerConfig', () => {
   });
 
   test('never echoes the key in errors', () => {
-    try {
-      readServerConfig({ ...full, NEXT_PUBLIC_ZARPA_API_KEY: 'zk_leaky' });
-    } catch (e) {
-      expect(String((e as Error).message)).not.toContain('zk_leaky');
-    }
+    expect(() => readServerConfig({ ...full, NEXT_PUBLIC_ZARPA_API_KEY: 'zk_leaky' })).toThrow(
+      expect.objectContaining({ message: expect.not.stringContaining('zk_leaky') }),
+    );
+  });
+});
+
+// The config object must not carry the key anywhere it could be copied,
+// serialized or printed: logs, Sentry and React props to client components.
+describe('server config does not reveal the key', () => {
+  const leaks = (out: unknown) => expect(String(out)).not.toContain('zk_secret');
+
+  test('JSON.stringify', () => {
+    leaks(JSON.stringify(cfg));
+    expect(JSON.parse(JSON.stringify(cfg))).toEqual(pub);
+    leaks(JSON.stringify({ nested: { cfg } }));
+  });
+
+  test('spread and Object.assign keep only public fields', () => {
+    expect({ ...cfg }).toEqual(pub);
+    expect(Object.assign({}, cfg)).toEqual(pub);
+    expect(Object.keys(cfg)).toEqual(['endpoint', 'projectId', 'databaseId']);
+    expect(Object.getOwnPropertyNames(cfg)).not.toContain('apiKey');
+    expect(Reflect.ownKeys(cfg)).not.toContain('apiKey');
+  });
+
+  test('structuredClone (what crosses worker and RSC-like boundaries)', () => {
+    const clone = structuredClone(cfg) as unknown as Record<string, unknown>;
+    expect(clone.apiKey).toBeUndefined();
+    leaks(JSON.stringify(clone));
+  });
+
+  test('console.log and util.inspect, even with hidden fields and getters', () => {
+    leaks(format('%o', cfg));
+    leaks(format('%O %j %s', cfg, cfg, cfg));
+    leaks(inspect(cfg, { showHidden: true, getters: true, depth: 10 }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    console.log(cfg);
+    leaks(format(...(log.mock.calls[0] as [unknown])));
+  });
+
+  test('React props: not a plain object, so Flight flags it and serializes it through toJSON', () => {
+    // Flight warns in development about props that are not plain objects; in
+    // every mode it serializes through toJSON, which holds only public fields.
+    expect(Object.getPrototypeOf(cfg)).not.toBe(Object.prototype);
+    expect(Object.getPrototypeOf(cfg)).not.toBeNull();
+  });
+
+  test('the object is frozen', () => {
+    expect(Object.isFrozen(cfg)).toBe(true);
+  });
+
+  test('a spread copy cannot build a server client', () => {
+    expect(() => createServerClient({ ...cfg } as never)).toThrow(/readServerConfig/);
   });
 });
 
@@ -55,6 +107,13 @@ describe('createServerClient', () => {
 
   test('refuses a config without a key', () => {
     expect(() => createServerClient({ ...pub, apiKey: '' })).toThrow(ZarpaConfigError);
+  });
+
+  test('re-checks the endpoint of a hand-built config', () => {
+    expect(() => createServerClient({ ...pub, endpoint: 'http://192.0.2.5/v1', apiKey: 'zk_x' })).toThrow(/https/);
+    expect(createServerClient({ ...pub, endpoint: 'http://localhost:8790', apiKey: 'zk_x' }).client.config.endpoint).toBe(
+      'http://localhost:8790/v1',
+    );
   });
 });
 
@@ -94,6 +153,39 @@ describe('userFromJwt', () => {
     const fn = mockFetch(200, {});
     await expect(userFromJwt(pub, '')).resolves.toBeNull();
     expect(fn).not.toHaveBeenCalled();
+  });
+
+  test('returns null for a malformed token without calling the engine', async () => {
+    const fn = mockFetch(200, { $id: 'u1' });
+    for (const bad of ['eyJsecret\nX.a.b', 'eyJ.a.b\n', 'not-a-jwt', 'a.b', 'a.b.c.d', 'eyJ.ä.b', `eyJ.${'a'.repeat(5000)}.b`]) {
+      await expect(userFromJwt(pub, bad)).resolves.toBeNull();
+    }
+    await expect(userFromJwt(pub, undefined as unknown as string)).resolves.toBeNull();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  test('errors never echo the token', async () => {
+    expect.assertions(2);
+    mockFetch(500, { message: 'boom eyJ.secret.tok', code: 500, type: 'general_unknown' });
+    try {
+      await userFromJwt(pub, 'eyJ.secret.tok');
+    } catch (e) {
+      expect((e as Error).message).not.toContain('eyJ.secret.tok');
+      expect(inspect(e)).not.toContain('eyJ.secret.tok');
+    }
+  });
+
+  test('re-checks the endpoint of a hand-built config', async () => {
+    const fn = mockFetch(200, { $id: 'u1' });
+    await expect(userFromJwt({ ...pub, endpoint: 'http://192.0.2.5/v1' }, 'eyJ.a.b')).rejects.toThrow(/https/);
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  test('cancels the body of a 401 response', async () => {
+    const cancel = vi.fn(async () => {});
+    vi.stubGlobal('fetch', vi.fn(async () => ({ status: 401, ok: false, body: { cancel } })));
+    await expect(userFromJwt(pub, 'eyJ.a.b')).resolves.toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   test('rethrows other statuses', async () => {

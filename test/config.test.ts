@@ -63,6 +63,14 @@ describe('createBrowserClient', () => {
     expect(storage).toBeDefined();
   });
 
+  test('re-checks the endpoint of a hand-built config', () => {
+    const cfg = readPublicConfig(full);
+    expect(() => createBrowserClient({ ...cfg, endpoint: 'http://192.0.2.5/v1' })).toThrow(/https/);
+    expect(createBrowserClient({ ...cfg, endpoint: 'https://api.zarpa.run/' }).client.config.endpoint).toBe(
+      'https://api.zarpa.run/v1',
+    );
+  });
+
   test('refuses a config that carries a server key', () => {
     const cfg = { ...readPublicConfig(full), apiKey: 'zk_x' };
     expect(() => createBrowserClient(cfg)).toThrow(ZarpaConfigError);
