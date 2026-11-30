@@ -52,7 +52,7 @@ function requiredId(env: EnvLike, name: string): string {
 }
 
 /**
- * Normalizes an endpoint to `<base>/v1`. Plain `http` is allowed only for
+ * Normalizes an endpoint to `<origin>[/<prefix>]/v1`. Plain `http` is allowed only for
  * loopback hosts: anywhere else sessions, JWTs and keys would travel in clear text.
  */
 export function normalizeEndpoint(raw: string, name: string = PUBLIC_ENV.endpoint): string {
@@ -74,11 +74,18 @@ export function normalizeEndpoint(raw: string, name: string = PUBLIC_ENV.endpoin
   if (url.search || url.hash) {
     throw new ZarpaConfigError(`${name} must not contain a query or fragment.`);
   }
+  // `zarpa init` writes `<engine base>/v1`, and an engine may sit under a
+  // path prefix (`https://host/zarpa/v1`): any path ending in `/v1` is the
+  // API root. A bare host gets `/v1`; any other path (a route under the
+  // root, a typo) is refused rather than guessed.
   const path = url.pathname.replace(/\/+$/, '');
-  if (path !== '' && path !== '/v1') {
-    throw new ZarpaConfigError(`${name} must point at the API root (for example https://api.zarpa.run/v1).`);
+  if (path === '') return `${url.origin}/v1`;
+  if (!/^(\/[^/]+)*\/v1$/.test(path)) {
+    throw new ZarpaConfigError(
+      `${name} must point at the API root, ending in /v1 (for example https://api.zarpa.run/v1).`,
+    );
   }
-  return `${url.origin}/v1`;
+  return `${url.origin}${path}`;
 }
 
 /** True for `localhost`, `127.0.0.0/8` and `::1`. `URL` has already canonicalized the host. */

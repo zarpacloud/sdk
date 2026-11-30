@@ -6,10 +6,19 @@ It adds four things and wraps nothing else:
 
 - config readers for the variables `zarpa init` writes to `.env.local`;
 - browser and server clients built from that config;
-- typed collections with safe paging (`listAll`);
+- typed collections with safe paging (`listAll`, `listUpTo`);
 - `userFromJwt` for server code, plus typed stubs for rooms and search, which are still on the way.
 
 ## Install
+
+The package is not on npm yet. Until it is, build a tarball from this repository and install that file:
+
+```sh
+npm pack                                   # in this repository: writes zarpa-sdk-0.1.0.tgz
+npm install /path/to/zarpa-sdk-0.1.0.tgz appwrite@29.3.1
+```
+
+Once it is published:
 
 ```sh
 npm install @zarpa/sdk appwrite@29.3.1
@@ -25,7 +34,7 @@ npm install node-appwrite@32.1.0   # only if you use "@zarpa/sdk/server"
 | `NEXT_PUBLIC_ZARPA_DATABASE` | browser + server | `zarpa init` |
 | `ZARPA_API_KEY` | server only | `zarpa init` |
 
-The endpoint must use `https`. Plain `http` is accepted only for `localhost`, `127.0.0.0/8` and `::1`.
+The endpoint must use `https`. Plain `http` is accepted only for `localhost`, `127.0.0.0/8` and `::1`. It is the API root: `https://host/v1`, or `https://host/<prefix>/v1` for an engine served under a path prefix. A bare host gets `/v1` added; any other path is refused.
 
 ## Browser
 
@@ -83,12 +92,15 @@ The API key never reaches the browser:
 | --- | --- |
 | `get(id)` | `Doc<T>` |
 | `list(queries?)` | `{ total, documents: Doc<T>[] }` |
-| `listAll(queries?, { pageSize = 500, max = 5000 })` | `Doc<T>[]` |
+| `listAll(queries?, { pageSize = 500, max = 5000 })` | `Doc<T>[]`; throws `ZarpaError` when more than `max` match |
+| `listUpTo(queries, max, { pageSize = 500 })` | `{ documents: Doc<T>[], truncated }` |
 | `create(data, { id?, permissions? })` | `Doc<T>` (id defaults to `ID.unique()`) |
 | `update(id, patch)` | `Doc<T>` |
 | `remove(id)` | `void` |
 
-`Doc<T>` is `T & Models.Document`. `listAll` pages with `cursorAfter` and stops only on an empty page or at `max`. A short page is not the end: the engine caps `limit()` per plan. Do not pass `limit`, `offset` or cursor queries to `listAll`.
+`Doc<T>` is `T & Models.Document`. `listAll` and `listUpTo` page with `cursorAfter` and stop only on an empty page or at `max`. A short page is not the end: the engine caps `limit()` per plan. Do not pass `limit`, `offset` or cursor queries to them.
+
+Neither returns a partial list silently. When more than `max` documents match, `listAll` throws: narrow the query, raise `max`, or pass `max: Infinity` to read everything. To show a capped list (the newest 1000 links, with a "partial" note), use `listUpTo`, which returns at most `max` documents plus `truncated: true` when more matched.
 
 `T` is not validated at runtime; keep it in sync with the collection's attributes in `zarpa.json`.
 

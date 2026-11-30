@@ -62,26 +62,43 @@ describe('listAll', () => {
     expect(second).toMatchObject({ databaseId: 'main', collectionId: 'links' });
   });
 
-  test('stops at max', async () => {
+  test('throws when more than max match, never returns a partial list', async () => {
     const fake = pagedFake('infinite');
-    const all = await collection<Link>(fake, 'main', 'links').listAll([], { pageSize: 500, max: 1000 });
-    expect(all).toHaveLength(1000);
-    expect(fake.listDocuments).toHaveBeenCalledTimes(2);
+    const c = collection<Link>(fake, 'main', 'links');
+    await expect(c.listAll([], { pageSize: 500, max: 1000 })).rejects.toThrow(/more than 1000 documents match/);
+    // One document past max was enough to know.
+    expect(fake.listDocuments).toHaveBeenCalledTimes(3);
   });
 
-  test('asks only for what is left under max', async () => {
-    const fake = pagedFake('infinite');
+  test('exactly max documents is not too many', async () => {
+    const fake = pagedFake([500, 500, 0]);
+    const all = await collection<Link>(fake, 'main', 'links').listAll([], { pageSize: 500, max: 1000 });
+    expect(all).toHaveLength(1000);
+    // The last request asks for one past max, to tell "exactly" from "more".
+    expect(fake.listDocuments.mock.calls[2]![0].queries).toContain(Query.limit(1));
+  });
+
+  test('asks only for what is left under max, plus one', async () => {
+    const fake = pagedFake([500, 200, 0]);
     const all = await collection<Link>(fake, 'main', 'links').listAll([], { pageSize: 500, max: 700 });
     expect(all).toHaveLength(700);
-    expect(fake.listDocuments.mock.calls[1]![0].queries).toContain(Query.limit(200));
+    expect(fake.listDocuments.mock.calls[1]![0].queries).toContain(Query.limit(201));
   });
 
   test('defaults to pageSize 500 and max 5000', async () => {
-    const fake = pagedFake('infinite');
+    const fake = pagedFake([...Array<number>(10).fill(500), 0]);
     const all = await collection<Link>(fake, 'main', 'links').listAll();
     expect(all).toHaveLength(5000);
-    expect(fake.listDocuments).toHaveBeenCalledTimes(10);
+    expect(fake.listDocuments).toHaveBeenCalledTimes(11);
     expect(fake.listDocuments.mock.calls[0]![0].queries).toEqual([Query.limit(500)]);
+    await expect(collection<Link>(pagedFake('infinite'), 'main', 'links').listAll()).rejects.toThrow(/more than 5000/);
+  });
+
+  test('max: Infinity reads every document', async () => {
+    const fake = pagedFake([500, 500, 500, 0]);
+    const all = await collection<Link>(fake, 'main', 'links').listAll([], { max: Infinity });
+    expect(all).toHaveLength(1500);
+    expect(fake.listDocuments.mock.calls[3]![0].queries).toContain(Query.limit(500));
   });
 
   test('keeps caller filters on every page', async () => {
@@ -102,7 +119,35 @@ describe('listAll', () => {
     const c = collection<Link>(pagedFake([0]), 'main', 'links');
     await expect(c.listAll([], { pageSize: 0 })).rejects.toThrow(/pageSize/);
     await expect(c.listAll([], { max: -1 })).rejects.toThrow(/max/);
+    await expect(c.listAll([], { max: 1.5 })).rejects.toThrow(/max/);
+    await expect(c.listAll([], { max: NaN })).rejects.toThrow(/max/);
     await expect(c.listAll([], { pageSize: 1.5 })).rejects.toThrow(/pageSize/);
+  });
+});
+
+describe('listUpTo', () => {
+  test('says when it stopped at its cap', async () => {
+    const fake = pagedFake('infinite');
+    const res = await collection<Link>(fake, 'main', 'links').listUpTo([], 3, { pageSize: 2 });
+    expect(res.documents.map((d) => d.$id)).toEqual(['d0', 'd1', 'd2']);
+    expect(res.truncated).toBe(true);
+  });
+
+  test('a complete list is not truncated', async () => {
+    const res = await collection<Link>(pagedFake([2, 0]), 'main', 'links').listUpTo([], 3);
+    expect(res).toMatchObject({ truncated: false });
+    expect(res.documents).toHaveLength(2);
+  });
+
+  test('a cap of 0 still reports whether anything matched', async () => {
+    const c = collection<Link>(pagedFake('infinite'), 'main', 'links');
+    expect(await c.listUpTo([], 0)).toEqual({ documents: [], truncated: true });
+    expect(await collection<Link>(pagedFake([0]), 'main', 'links').listUpTo([], 0)).toEqual({ documents: [], truncated: false });
+  });
+
+  test('refuses caller paging queries too', async () => {
+    const c = collection<Link>(pagedFake([0]), 'main', 'links');
+    await expect(c.listUpTo([Query.limit(1)], 5)).rejects.toThrow(/listUpTo/);
   });
 });
 

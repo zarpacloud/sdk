@@ -9,7 +9,7 @@ export type { Models } from 'appwrite';
 export { readPublicConfig, normalizeEndpoint, PUBLIC_ENV } from './config.js';
 export type { EnvLike, ZarpaPublicConfig } from './config.js';
 export { collection } from './collection.js';
-export type { DatabasesLike, Doc, ListAllOptions, TypedCollection } from './collection.js';
+export type { DatabasesLike, Doc, ListAllOptions, TypedCollection, UpTo } from './collection.js';
 export { ZarpaConfigError, ZarpaError, ZarpaUnavailableError } from './errors.js';
 export type { ZarpaFeature } from './errors.js';
 export { rooms } from './rooms.js';

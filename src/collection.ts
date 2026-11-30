@@ -26,15 +26,34 @@ export interface DatabasesLike {
 export interface ListAllOptions {
   /** Documents asked for per request. The engine may return fewer (plan clamp). Default 500. */
   pageSize?: number;
-  /** Upper bound on documents returned in total. Default 5000. */
+  /**
+   * Most documents `listAll` returns. When more match, it throws instead of
+   * returning a partial list. Default 5000; `Infinity` reads everything.
+   */
   max?: number;
+}
+
+/** A list that stopped at its cap, and says so. */
+export interface UpTo<T> {
+  documents: T[];
+  /** True when more documents matched than were returned. */
+  truncated: boolean;
 }
 
 export interface TypedCollection<T extends object> {
   get(id: string): Promise<Doc<T>>;
   list(queries?: string[]): Promise<{ total: number; documents: Doc<T>[] }>;
-  /** Pages with `cursorAfter` until an empty page or `max` documents. */
+  /**
+   * Every matching document, paging with `cursorAfter`. Throws a
+   * `ZarpaError` when more than `max` match: a silently partial list would
+   * make totals, charts and exports wrong.
+   */
   listAll(queries?: string[], opts?: ListAllOptions): Promise<Doc<T>[]>;
+  /**
+   * At most `max` matching documents, and whether more matched. For views
+   * that show a capped list with a "partial" note.
+   */
+  listUpTo(queries: string[], max: number, opts?: { pageSize?: number }): Promise<UpTo<Doc<T>>>;
   create(data: T, opts?: { id?: string; permissions?: string[] }): Promise<Doc<T>>;
   update(id: string, patch: Partial<T>): Promise<Doc<T>>;
   remove(id: string): Promise<void>;
@@ -50,6 +69,8 @@ export function collection<T extends object>(
   collectionId: string,
 ): TypedCollection<T> {
   const at: Target = { databaseId, collectionId };
+  const scan = (queries: string[], max: number, pageSize: number, name: string) =>
+    scanWith<T>(db, at, queries, max, pageSize, name);
 
   return {
     async get(id) {
@@ -62,33 +83,18 @@ export function collection<T extends object>(
     },
 
     async listAll(queries = [], { pageSize = 500, max = 5000 } = {}) {
-      if (!Number.isInteger(pageSize) || pageSize < 1) throw new ZarpaError('listAll: pageSize must be a positive integer.');
-      if (!Number.isInteger(max) || max < 0) throw new ZarpaError('listAll: max must be a non-negative integer.');
-      for (const q of queries) {
-        const method = queryMethod(q);
-        if (method && PAGING_METHODS.has(method)) {
-          throw new ZarpaError(`listAll: do not pass Query.${method}; listAll pages by itself (use pageSize and max).`);
-        }
+      const { documents, truncated } = await scan(queries, max, pageSize, 'listAll');
+      if (truncated) {
+        throw new ZarpaError(
+          `listAll: more than ${max} documents match; narrow the query, raise max (max: Infinity reads all), ` +
+            'or use listUpTo to show a capped list.',
+        );
       }
+      return documents;
+    },
 
-      const out: Doc<T>[] = [];
-      let cursor: string | undefined;
-      while (out.length < max) {
-        const page = [...queries, Query.limit(Math.min(pageSize, max - out.length))];
-        if (cursor !== undefined) page.push(Query.cursorAfter(cursor));
-        const { documents } = await db.listDocuments({ ...at, queries: page });
-        // Only an empty page ends the scan: the engine clamps limit() per plan,
-        // so a short page does not mean the collection is exhausted.
-        if (documents.length === 0) break;
-        for (const d of documents) {
-          if (out.length >= max) break;
-          out.push(d as Doc<T>);
-        }
-        const last = documents[documents.length - 1]!.$id;
-        if (last === cursor) throw new ZarpaError('listAll: the cursor did not advance; stopping to avoid a loop.');
-        cursor = last;
-      }
-      return out;
+    async listUpTo(queries, max, { pageSize = 500 } = {}) {
+      return scan(queries, max, pageSize, 'listUpTo');
     },
 
     async create(data, opts = {}) {
@@ -109,6 +115,49 @@ export function collection<T extends object>(
       await db.deleteDocument({ ...at, documentId: id });
     },
   };
+}
+
+/**
+ * Pages with `cursorAfter` until an empty page or `max` documents, then
+ * checks whether more match. Every request asks for one document past
+ * `max`, so a single extra document is enough to know.
+ */
+async function scanWith<T>(
+  db: DatabasesLike,
+  at: Target,
+  queries: string[],
+  max: number,
+  pageSize: number,
+  name: string,
+): Promise<UpTo<Doc<T>>> {
+  if (!Number.isInteger(pageSize) || pageSize < 1) throw new ZarpaError(`${name}: pageSize must be a positive integer.`);
+  if (max !== Infinity && (!Number.isInteger(max) || max < 0)) {
+    throw new ZarpaError(`${name}: max must be a non-negative integer or Infinity.`);
+  }
+  for (const q of queries) {
+    const method = queryMethod(q);
+    if (method && PAGING_METHODS.has(method)) {
+      throw new ZarpaError(`${name}: do not pass Query.${method}; ${name} pages by itself (use pageSize and max).`);
+    }
+  }
+
+  const out: Doc<T>[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = [...queries, Query.limit(Math.min(pageSize, max - out.length + 1))];
+    if (cursor !== undefined) page.push(Query.cursorAfter(cursor));
+    const { documents } = await db.listDocuments({ ...at, queries: page });
+    // Only an empty page ends the scan: the engine clamps limit() per plan,
+    // so a short page does not mean the collection is exhausted.
+    if (documents.length === 0) return { documents: out, truncated: false };
+    for (const d of documents) {
+      if (out.length >= max) return { documents: out, truncated: true };
+      out.push(d as Doc<T>);
+    }
+    const last = documents[documents.length - 1]!.$id;
+    if (last === cursor) throw new ZarpaError(`${name}: the cursor did not advance; stopping to avoid a loop.`);
+    cursor = last;
+  }
 }
 
 function queryMethod(q: string): string | undefined {

@@ -33,6 +33,20 @@ describe('readPublicConfig', () => {
     );
   });
 
+  test('accepts an engine under a path prefix, as zarpa init writes it', () => {
+    for (const [raw, want] of [
+      ['https://example.com/zarpa/v1', 'https://example.com/zarpa/v1'],
+      ['https://example.com/a/b/v1/', 'https://example.com/a/b/v1'],
+      ['http://localhost:8790/zarpa/v1', 'http://localhost:8790/zarpa/v1'],
+    ]) {
+      expect(readPublicConfig({ ...full, NEXT_PUBLIC_ZARPA_ENDPOINT: raw! }).endpoint).toBe(want);
+    }
+    // A path that does not end in /v1 is not the API root.
+    for (const bad of ['https://example.com/zarpa', 'https://example.com/v1/databases', 'https://example.com/v10']) {
+      expect(() => readPublicConfig({ ...full, NEXT_PUBLIC_ZARPA_ENDPOINT: bad })).toThrow(/API root/);
+    }
+  });
+
   test('allows plain http only on loopback', () => {
     for (const ok of ['http://localhost:8790', 'http://127.0.0.1:8790', 'http://127.4.5.6', 'http://[::1]:8790']) {
       expect(() => readPublicConfig({ ...full, NEXT_PUBLIC_ZARPA_ENDPOINT: ok })).not.toThrow();

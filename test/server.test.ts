@@ -73,7 +73,7 @@ describe('server config does not reveal the key', () => {
     leaks(format(...(log.mock.calls[0] as [unknown])));
   });
 
-  test('React props: not a plain object, so Flight flags it and serializes it through toJSON', () => {
+  test('React props: the config is a class instance, not a plain object', () => {
     // Flight warns in development about props that are not plain objects; in
     // every mode it serializes through toJSON, which holds only public fields.
     expect(Object.getPrototypeOf(cfg)).not.toBe(Object.prototype);
