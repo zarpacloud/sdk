@@ -14,8 +14,9 @@
 // - Errors are `error {code, message, room?, ref?, version?}`; an error
 //   with a `ref` settles that command's promise.
 // - `left {room, reason}` (forbidden, full, closed, kicked, resumed) ends
-//   the room for this client; after it the engine answers 4403 "Join the
-//   room first." to that room's commands.
+//   the room for this client; after it the engine answers 4412 "Join the
+//   room first." to that room's commands (older engines: 4403 with that
+//   message). A client state write under `stateWriters: "server"` gets 4405.
 // - Server-authority frames come `from: {server: true}` and state written
 //   by the server has `by: "server"`.
 import { normalizeEndpoint } from './config.js';
@@ -118,8 +119,9 @@ export interface Room<M = unknown, S extends Record<string, unknown> = Record<st
   /** The rule's `update` passes: `send` and (unless the rule has `stateWriters: "server"`) state writes. */
   readonly canSend: boolean;
   /**
-   * `canSend`, turned false once the engine refuses a state write with 4403
-   * (a rule with `stateWriters: "server"`, where only the server API writes).
+   * From the join answer; also turned false once the engine refuses a state
+   * write with 4405 (a rule with `stateWriters: "server"`, where only the
+   * server API writes; older engines answered 4403).
    */
   readonly canWriteState: boolean;
   /** The rule's grace window in seconds, from the last join answer. */
@@ -158,6 +160,10 @@ const ROOM_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
 // Fixed engine messages the client reacts to.
 const NOT_JOINED_MESSAGE = 'Join the room first.';
 const STATE_REFUSED_MESSAGE = "You are not allowed to change this room's state.";
+// Dedicated engine codes (release/v1). The 4403 + message pairs stay
+// accepted so the SDK keeps working against older engines.
+const NOT_JOINED_CODE = 4412;
+const SERVER_ONLY_CODE = 4405;
 
 /** Reconnect delay for the given attempt (0-based), with ±20 % jitter. */
 export function backoffDelay(attempt: number, random: () => number = Math.random): number {
@@ -800,7 +806,8 @@ class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
   }
 
   onError(err: ZarpaRoomError): void {
-    if (err.code === 4403 && err.message === NOT_JOINED_MESSAGE && this.#phase === 'joined') {
+    const notJoined = err.code === NOT_JOINED_CODE || (err.code === 4403 && err.message === NOT_JOINED_MESSAGE);
+    if (notJoined && this.#phase === 'joined') {
       // The engine no longer has this connection in the room.
       return this.finish('evicted');
     }
@@ -856,7 +863,11 @@ class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
       const d = await this.#command('state', change);
       return typeof d.version === 'number' ? d.version : this.#version;
     } catch (e) {
-      if (e instanceof ZarpaRoomError && e.code === 4403 && e.message === STATE_REFUSED_MESSAGE) this.#stateRefused = true;
+      if (
+        e instanceof ZarpaRoomError &&
+        (e.code === SERVER_ONLY_CODE || (e.code === 4403 && e.message === STATE_REFUSED_MESSAGE))
+      )
+        this.#stateRefused = true;
       throw e;
     }
   }

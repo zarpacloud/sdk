@@ -341,6 +341,15 @@ describe('rooms: commands', () => {
     expect(room.canWriteState).toBe(false);
   });
 
+  test('can_write_state_turns_false_on_4405', async () => {
+    const { room, sock } = await joined();
+    const p = room.setState({ a: 1 });
+    sock.refuse('state', 4405, 'State writers are server-only in this room.');
+    await expect(p).rejects.toMatchObject({ code: 4405 });
+    expect(room.canSend).toBe(true);
+    expect(room.canWriteState).toBe(false);
+  });
+
   test('track_updates_self_and_is_resent_on_rejoin', async () => {
     const { room, sock } = await joined();
     const seen: string[][] = [];
@@ -841,6 +850,14 @@ describe('rooms: leaving', () => {
     const status: unknown[] = [];
     room.on('status', (s, r) => status.push([s, r]));
     sock.push({ type: 'error', data: { code: 4403, message: 'Join the room first.', room: 'lobby' } });
+    expect(status).toEqual([['left', 'evicted']]);
+  });
+
+  test('join_first_4412_ends_the_room', async () => {
+    const { room, sock } = await joined();
+    const status: unknown[] = [];
+    room.on('status', (s, r) => status.push([s, r]));
+    sock.push({ type: 'error', data: { code: 4412, message: 'Join the room first.', room: 'lobby' } });
     expect(status).toEqual([['left', 'evicted']]);
   });
 
