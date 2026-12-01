@@ -2,12 +2,13 @@
 
 Thin TypeScript helpers over the official `appwrite` and `node-appwrite` SDKs, configured for a [Zarpa](https://github.com/OmeniusCorp) endpoint. Zarpa templates use it; any app on a Zarpa project can too.
 
-It adds four things and wraps nothing else:
+It adds five things and wraps nothing else:
 
 - config readers for the variables `zarpa init` writes to `.env.local`;
 - browser and server clients built from that config;
 - typed collections with safe paging (`listAll`, `listUpTo`);
-- `userFromJwt` for server code, plus typed stubs for rooms and search, which are still on the way.
+- rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
+- `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
 
 ## Install
 
@@ -117,11 +118,97 @@ The Zarpa engine serves the Appwrite `Databases` document routes, which `appwrit
 
 `ID`, `Query`, `Permission`, `Role` and `Models` are re-exported from `appwrite`.
 
+## Rooms
+
+A room is a small live group: broadcast and direct messages, presence, and a small shared state with versions. Use it for chat, cursors, lobbies and turn-based or cooperative games.
+
+Nobody can join a room until a rule covers it. Rules are created with an API key that has `rooms.write` (from a server route, a function or the console) through `POST /v1/zarpa/rooms` with `{roomId, permissions, maxMembers?, stateWriters?, graceSeconds?}`. `roomId` is an exact id or a prefix pattern such as `match-*`. `read("<role>")` lets a role join, receive and `track`; `update("<role>")` lets it `send` and write state.
+
+```ts
+'use client';
+import { createBrowserClient, readPublicConfig, rooms, ZarpaRoomError } from '@zarpa/sdk';
+
+const { client } = createBrowserClient(readPublicConfig({ /* NEXT_PUBLIC_ZARPA_* as above */ }));
+
+// Tic-tac-toe on a rule `ttt-*` with read("users") and update("users").
+type Msg = { kind: 'cursor'; x: number; y: number } | { kind: 'emoji'; emoji: string };
+type Board = { cells: (string | null)[]; turn: string };
+
+const room = await rooms.join<Msg, Board>(client, 'ttt-42', { meta: { name: 'Ana' } });
+room.self.memberId;              // 'm_…' (kept across a reconnect inside the grace window)
+room.members();                  // [{ memberId, userId, meta, joinedAt }, …]
+room.state();                    // { version, data: Board }
+
+room.on('presence', (members, { joins, leaves, updates }) => renderPlayers(members));
+room.on('state', ({ data }, change) => renderBoard(data)); // change.by: a memberId, 'server' or 'resync'
+room.on('message', (msg, from) => ('server' in from ? showNotice(msg) : showFrom(from.memberId, msg)));
+room.on('status', (status, reason) => setBanner(status, reason)); // 'reconnecting' | 'connected' | 'left'
+
+async function play(cell: number) {
+  const { version, data } = room.state();
+  if (data.turn !== room.self.memberId || data.cells[cell]) return;
+  const cells = [...data.cells];
+  cells[cell] = room.self.memberId;
+  const others = room.members().filter((m) => m.memberId !== room.self.memberId);
+  try {
+    // Compare-and-set: refused with 4409 when someone moved first.
+    await room.setState({ cells, turn: others[0]?.memberId ?? room.self.memberId }, { ifVersion: version });
+  } catch (e) {
+    if (e instanceof ZarpaRoomError && e.code === 4409) return; // the newer state arrives as a 'state' event
+    throw e;
+  }
+}
+
+// Cursors: volatile frames are dropped for a slow receiver (and while offline) instead of queued.
+window.addEventListener('pointermove', (e) => void room.send({ kind: 'cursor', x: e.clientX, y: e.clientY }, { volatile: true }));
+await room.send({ kind: 'emoji', emoji: 'gg' }); // reliable: resolves on the engine's ack
+
+await room.leave();
+```
+
+| Call | What it does |
+| --- | --- |
+| `rooms.join<M, S>(client, roomId, { meta?, WebSocket?, timeoutMs?, maxQueue?, connection? })` | Joins and resolves with the members and the state. `client` is any `appwrite` / `node-appwrite` `Client` (or `{ config: { endpoint, project, jwt?, session? } }`). |
+| `room.send(message, { to?, echo?, volatile? })` | To every other member, to one member (`to`), or to yourself too (`echo`). Resolves on the engine's ack; a volatile send resolves at once. |
+| `room.track(meta)` | Replaces your presence `meta` (at most 1 KiB). |
+| `room.setState(patch, { ifVersion? })` / `room.deleteState(keys, { ifVersion? })` | Resolve with the new version. State is last-writer-wins per key; `ifVersion` makes the change compare-and-set. |
+| `room.canSend` / `room.canWriteState` | The rule's `update` passes. `canWriteState` turns false once the engine refuses a state write because the rule has `stateWriters: "server"`. |
+| `room.on('message' \| 'presence' \| 'state' \| 'status' \| 'error', cb)` | Returns an unsubscribe function. `error` gets refusals that answer no pending call (a rate limit on a volatile send). |
+| `room.leave()` / `rooms.leaveAll()` | Leave one room, or every room (call it on sign-out). The socket closes with its last room. |
+
+Errors are `ZarpaRoomError` with the engine's `code`: `1003` malformed, `1013` room busy (retry), `4403` not allowed, `4404` no rule or no such member, `4409` state conflict (with `version`), `4413` too large, `4429` room full or rate exceeded. The SDK's own codes are negative (`RoomErrorCode`): `TIMEOUT` (no answer in 10 s), `DISCONNECTED` (the connection dropped while the call was in flight; it may or may not have been applied), `QUEUE_FULL`, `LEFT`. A policy close (1008: session ended, plan without rooms, flood) rejects with code `1008` and the engine's reason.
+
+**Connection.** Rooms joined with the same endpoint, project and credential share one WebSocket at `<endpoint>/zarpa/rooms/ws?project=…` (`&jwt=…` with `client.setJWT`). A signed-in browser sends its session (`config.session`, else the `cookieFallback` entry, like the Appwrite SDK) right after `connected` and before any join; the engine refuses a switch to another user while the socket is in a room, so a different credential always gets its own socket. Pass `{ connection: 'bot-2' }` to force a separate socket (several guest bots in one process). Node 22+, Bun and browsers have a global `WebSocket`; on older Node pass `{ WebSocket }` from the `ws` package, or `rooms.join` throws `ZarpaConfigError`.
+
+**Reconnecting.** After a drop (any close but 1008) the SDK reconnects with backoff 1 s, 2 s, 5 s, 10 s, then every 30 s (±20 % jitter), emits `status('reconnecting')`, re-joins every room with its last `meta`, and emits `status('connected')`. Inside the rule's grace window (`graceSeconds`, 30 s by default) the re-join resumes the same member: same `memberId`, and the others see a presence update instead of a leave and a join. The resume secret rotates on every join; the SDK keeps only the newest, in memory, and never writes it to storage. After the window the engine answers with a new member. Members and state are replaced from the engine's snapshot, and listeners get one `presence` and one `state` event (`by: 'resync'`) for what changed. Calls made while offline wait in a queue (256 by default, `maxQueue`) and go out after the re-join; their timeout starts when they are sent. Messages sent while you were away are not replayed: after `status('connected')`, re-read anything else the page shows and re-seed state you own.
+
+**Leaving.** `status('left', reason)` ends the room for this client: `left` (you called `leave`), `kicked`, `forbidden` (your roles no longer pass the rule), `full`, `closed` (the rule was deleted or the server closed the room), `resumed` (another connection took your member), `evicted`, or the engine's reason after a 1008. Later calls reject with `LEFT`.
+
+**State is ephemeral.** It lives in the engine's memory while the room has members, and for the grace window after the last one leaves. Persist anything that must survive in a collection.
+
+### Server authority
+
+A referee function or a match server acts on a live room with a key that has `rooms.write` (`rooms.read` for `live`), including a function's dynamic key:
+
+```ts
+import { createServerClient, readServerConfig, rooms } from '@zarpa/sdk/server';
+
+const referee = rooms.server(createServerClient(readServerConfig(process.env)));
+const { members, version } = await referee.live('ttt-42');
+await referee.send('ttt-42', { notice: 'Ana wins' });          // members see from: { server: true }
+await referee.setState('ttt-42', { set: { winner: 'Ana' }, ifVersion: version }); // by: 'server'; 4409 when stale
+await referee.kick('ttt-42', members[0]!.memberId);            // left{kicked}; that user cannot rejoin for 60 s
+await referee.close('ttt-42');                                  // every member gets left{closed}
+```
+
+A rule with `stateWriters: "server"` lets only these helpers write state; members still `send`. `rooms.server` is exported only from `@zarpa/sdk/server`. The engine serves rooms on one replica; elsewhere these routes answer 503.
+
+Breaking change from the old stub: `on('presence')` now receives `RoomMember[]` (and the change), not member id strings.
+
 ## Coming later
 
-These stubs have their final types, but for now every call rejects with `ZarpaUnavailableError`. Its `feature` field is `'rooms'` or `'search'`.
+This stub has its final types, but for now every call rejects with `ZarpaUnavailableError`. Its `feature` field is `'search'`.
 
-- `rooms.join<M>(client, roomId, { presence? })` returns a `Room<M>` with `send`, `on('message' | 'presence')` and `leave`. It arrives with the engine's realtime rooms (E3).
 - `search<T>(client, { databaseId, collectionId, query, limit?, filters? })` returns `{ document, score }[]`. It arrives with the engine's search (E4).
 
 ## Development
@@ -133,7 +220,7 @@ npm run build      # dist/
 npm pack           # builds, then verifies the export map (scripts/verify-exports.mjs)
 ```
 
-`test/live.test.ts` runs against a real engine when `ZARPA_LIVE_ENDPOINT`, `ZARPA_LIVE_PROJECT`, `ZARPA_LIVE_DATABASE` and `ZARPA_LIVE_API_KEY` are set. `ZARPA_LIVE_COLLECTION` and `ZARPA_LIVE_DEMO_EMAIL`/`ZARPA_LIVE_DEMO_PASSWORD` turn on the optional cases.
+`test/live.test.ts` runs against a real engine when `ZARPA_LIVE_ENDPOINT`, `ZARPA_LIVE_PROJECT`, `ZARPA_LIVE_DATABASE` and `ZARPA_LIVE_API_KEY` are set. `ZARPA_LIVE_COLLECTION`, `ZARPA_LIVE_DEMO_EMAIL`/`ZARPA_LIVE_DEMO_PASSWORD` and `ZARPA_LIVE_ROOM_RULE` (a room id; the test creates a guest rule for it with the key and deletes it after) turn on the optional cases.
 
 ## License
 

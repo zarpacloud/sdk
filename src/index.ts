@@ -10,10 +10,24 @@ export { readPublicConfig, normalizeEndpoint, PUBLIC_ENV } from './config.js';
 export type { EnvLike, ZarpaPublicConfig } from './config.js';
 export { collection } from './collection.js';
 export type { DatabasesLike, Doc, ListAllOptions, TypedCollection, UpTo } from './collection.js';
-export { ZarpaConfigError, ZarpaError, ZarpaUnavailableError } from './errors.js';
+export { RoomErrorCode, ZarpaConfigError, ZarpaError, ZarpaRoomError, ZarpaUnavailableError } from './errors.js';
 export type { ZarpaFeature } from './errors.js';
 export { rooms } from './rooms.js';
-export type { ClientLike, Room, RoomJoinOptions } from './rooms.js';
+export type {
+  ClientLike,
+  Room,
+  RoomJoinOptions,
+  RoomMember,
+  RoomPresenceChange,
+  RoomSendOptions,
+  RoomSender,
+  RoomStateChange,
+  RoomStateSnapshot,
+  RoomStatus,
+  ServerSender,
+  WebSocketCtor,
+  WebSocketLike,
+} from './rooms.js';
 export { search } from './search.js';
 export type { SearchHit, SearchRequest } from './search.js';
 

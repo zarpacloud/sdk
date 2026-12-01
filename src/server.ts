@@ -3,9 +3,19 @@
 import { Client, Databases, Storage, Teams, Users } from 'node-appwrite';
 import { normalizeEndpoint, readPublicConfig, required, type EnvLike, type ZarpaPublicConfig } from './config.js';
 import { ZarpaConfigError, ZarpaError } from './errors.js';
+import { rooms as clientRooms } from './rooms.js';
+import { roomsServer } from './rooms-server.js';
 
 export { createGuestClient, guestHeaders } from './guest.js';
 export type { GuestDatabases, GuestStorage, ZarpaGuestClient } from './guest.js';
+export type { LiveRoom, RoomsServer, RoomsServerClientLike } from './rooms-server.js';
+
+/**
+ * `rooms.join` and `rooms.leaveAll` (as in the browser entry, for Node
+ * clients such as bots) plus `rooms.server(client)`: the server authority
+ * API (send as the server, set state, kick, close, read live members).
+ */
+export const rooms = Object.freeze({ ...clientRooms, server: roomsServer });
 
 export interface ZarpaServerConfig extends ZarpaPublicConfig {
   readonly apiKey: string;

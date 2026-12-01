@@ -1,10 +1,13 @@
 // Runs against a real engine only when the ZARPA_LIVE_* variables are set
 // (for example from a project created by `zarpa init` on the dev stack):
 //   ZARPA_LIVE_ENDPOINT, ZARPA_LIVE_PROJECT, ZARPA_LIVE_DATABASE, ZARPA_LIVE_API_KEY
-//   optional: ZARPA_LIVE_COLLECTION, ZARPA_LIVE_DEMO_EMAIL + ZARPA_LIVE_DEMO_PASSWORD
+//   optional: ZARPA_LIVE_COLLECTION, ZARPA_LIVE_DEMO_EMAIL + ZARPA_LIVE_DEMO_PASSWORD,
+//   ZARPA_LIVE_ROOM_RULE (a room id; the test creates that rule for guests with
+//   the key, needs `rooms.read`/`rooms.write` on it and a plan with rooms, and
+//   deletes the rule at the end)
 import { describe, expect, test } from 'vitest';
-import { collection, createBrowserClient, readPublicConfig } from '../src/index.js';
-import { createGuestClient, createServerClient, readServerConfig, userFromJwt } from '../src/server.js';
+import { collection, createBrowserClient, readPublicConfig, type RoomMember, type RoomSender } from '../src/index.js';
+import { createGuestClient, createServerClient, readServerConfig, rooms, userFromJwt } from '../src/server.js';
 
 const L = process.env;
 const live = Boolean(L.ZARPA_LIVE_ENDPOINT && L.ZARPA_LIVE_PROJECT && L.ZARPA_LIVE_DATABASE && L.ZARPA_LIVE_API_KEY);
@@ -57,5 +60,40 @@ describe.skipIf(!live)('live engine', () => {
     const { jwt } = (await jwtRes.json()) as { jwt: string };
     const user = await userFromJwt(cfg, jwt);
     expect(user?.email).toBe(L.ZARPA_LIVE_DEMO_EMAIL);
+  });
+
+  test.skipIf(!L.ZARPA_LIVE_ROOM_RULE)('two clients share a room: presence, a message and server state', async () => {
+    const cfg = readServerConfig(env);
+    const roomId = L.ZARPA_LIVE_ROOM_RULE!;
+    const keyHeaders = { 'content-type': 'application/json', 'x-appwrite-project': cfg.projectId, 'x-appwrite-key': cfg.apiKey };
+    const created = await fetch(`${cfg.endpoint}/zarpa/rooms`, {
+      method: 'POST',
+      headers: keyHeaders,
+      body: JSON.stringify({ roomId, permissions: ['read("any")', 'update("any")'], graceSeconds: 0 }),
+    });
+    expect(created.status).toBe(201);
+    const guest = { config: { endpoint: cfg.endpoint, project: cfg.projectId } };
+    try {
+      const a = await rooms.join<string>(guest, roomId, { meta: { name: 'a' }, connection: 'a' });
+      const b = await rooms.join<string>(guest, roomId, { meta: { name: 'b' }, connection: 'b' });
+      expect(b.members().map((m) => m.memberId).sort()).toEqual([a.self.memberId, b.self.memberId].sort());
+      if (a.members().length < 2) {
+        await new Promise<void>((done) => a.on('presence', (members: RoomMember[]) => members.length === 2 && done()));
+      }
+      const got = new Promise<[string, RoomSender]>((done) => a.on('message', (m: string, from: RoomSender) => done([m, from])));
+      await b.send('hello');
+      const [text, from] = await got;
+      expect(text).toBe('hello');
+      expect(from).toMatchObject({ memberId: b.self.memberId });
+
+      const seen = new Promise<string>((done) => b.on('state', (_s, change) => done(change.by)));
+      await expect(rooms.server(createServerClient(cfg)).setState(roomId, { set: { round: 1 } })).resolves.toBeGreaterThan(0);
+      expect(await seen).toBe('server');
+      await a.leave();
+      await b.leave();
+    } finally {
+      await rooms.leaveAll();
+      await fetch(`${cfg.endpoint}/zarpa/rooms/${encodeURIComponent(roomId)}`, { method: 'DELETE', headers: keyHeaders });
+    }
   });
 });
