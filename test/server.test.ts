@@ -175,6 +175,36 @@ describe('createGuestClient', () => {
   test('re-checks the endpoint of a hand-built config', () => {
     expect(() => createGuestClient({ ...pub, endpoint: 'http://192.0.2.5/v1' })).toThrow(/https/);
   });
+
+  test('a guest client can never be given a credential', async () => {
+    const rec = await recorder();
+    try {
+      const guest = createGuestClient({ ...pub, endpoint: rec.endpoint });
+      const c = guest.client as unknown as Record<string, (...a: string[]) => unknown>;
+      for (const setter of ['setKey', 'setJWT', 'setSession', 'setBearer']) {
+        expect(() => c[setter]!('zk_secret'), setter).toThrow(ZarpaConfigError);
+        expect(() => {
+          c[setter] = () => guest.client;
+        }, `reassign ${setter}`).toThrow(TypeError);
+      }
+      for (const header of ['X-Appwrite-Key', 'x-appwrite-jwt', 'X-Appwrite-Session', 'Authorization', 'Cookie', 'X-Appwrite-Impersonate-User-Id']) {
+        expect(() => guest.client.addHeader(header, 'x'), header).toThrow(ZarpaConfigError);
+      }
+      guest.client.addHeader('X-Trace', 't1').setLocale('es');
+      await guest.databases.listDocuments('main', 'posts');
+      const sent = rec.seen[0]!;
+      expect(sent['x-trace']).toBe('t1');
+      for (const name of ['x-appwrite-key', 'x-appwrite-jwt', 'x-appwrite-session', 'authorization', 'cookie']) {
+        expect(sent[name], name).toBeUndefined();
+      }
+    } finally {
+      await rec.close();
+    }
+  });
+});
+
+test('the server client result is frozen', () => {
+  expect(Object.isFrozen(createServerClient(cfg))).toBe(true);
 });
 
 describe('userFromJwt', () => {

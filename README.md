@@ -84,7 +84,7 @@ The API key never reaches the browser:
 - Bundlers that build for the browser resolve `"@zarpa/sdk/server"` to a guard module that imports `server-only` and then throws, so server code never lands in a client bundle. Next.js's webpack build reports that import from client code as an error. With Turbopack and other bundlers, the guard throws when the client chunk loads.
 - `readServerConfig` refuses to run when `NEXT_PUBLIC_ZARPA_API_KEY` is set, because Next.js would ship it to every visitor.
 - `createServerClient` throws when `window` exists.
-- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result) and sends only the project id: no key, session or JWT.
+- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result) and sends only the project id: no key, session or JWT. Its `client` throws on `setKey`, `setJWT`, `setSession`, `setBearer` and on `addHeader` with an auth header, so a cached guest client cannot become authenticated. `createServerClient`'s result is frozen too.
 - `createBrowserClient`, `createServerClient`, `createGuestClient` and `userFromJwt` check the endpoint again (https unless loopback), even for a hand-built config.
 - `userFromJwt` sends only the project id and the user's JWT, never the key. It returns null for a malformed token without calling the engine, and its errors never include the token.
 

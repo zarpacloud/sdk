@@ -21,7 +21,9 @@ export interface ZarpaServerClient {
  * Server-side client that acts as an anonymous visitor: no key, no session.
  * Public pages read through it so the engine itself hides what a visitor
  * may not see (drafts, private rows), instead of the app filtering
- * key-level reads.
+ * key-level reads. Its `client` refuses every credential setter (`setKey`,
+ * `setJWT`, `setSession`, `setBearer`, and `addHeader` with an auth header),
+ * so a cached guest client can never turn into an authenticated one.
  */
 export interface ZarpaGuestClient {
   client: Client;
@@ -97,13 +99,35 @@ export function createServerClient(cfg: ZarpaServerConfig): ZarpaServerClient {
   // Re-checked here: a hand-built config must not send the key over plain http.
   const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
   const client = new Client().setEndpoint(endpoint).setProject(cfg.projectId).setKey(cfg.apiKey);
-  return {
+  return Object.freeze({
     client,
     databases: new Databases(client),
     users: new Users(client),
     storage: new Storage(client),
     teams: new Teams(client),
+  });
+}
+
+// Headers that would make a guest request act as someone (lower-cased).
+const AUTH_HEADER = /^(x-appwrite-(key|jwt|session|impersonate-.*)|authorization|cookie)$/;
+
+/** Pins `client` as a guest: every way to attach a credential throws. */
+function lockGuest(client: Client): Client {
+  const refuse = (what: string) => () => {
+    throw new ZarpaConfigError(`The guest client cannot ${what}; use createServerClient for key access.`);
   };
+  const pin = (name: string, value: unknown) =>
+    Object.defineProperty(client, name, { value, writable: false, configurable: false, enumerable: false });
+  pin('setKey', refuse('carry an API key'));
+  pin('setJWT', refuse('carry a JWT'));
+  pin('setSession', refuse('carry a session'));
+  pin('setBearer', refuse('carry a bearer token'));
+  const addHeader = client.addHeader.bind(client);
+  pin('addHeader', (header: string, value: string) => {
+    if (AUTH_HEADER.test(String(header).toLowerCase())) refuse(`send the ${header} header`)();
+    return addHeader(header, value);
+  });
+  return client;
 }
 
 /**
@@ -121,7 +145,7 @@ export function createGuestClient(cfg: ZarpaPublicConfig): ZarpaGuestClient {
     );
   }
   const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
-  const client = new Client().setEndpoint(endpoint).setProject(cfg.projectId);
+  const client = lockGuest(new Client().setEndpoint(endpoint).setProject(cfg.projectId));
   return Object.freeze({ client, databases: new Databases(client), storage: new Storage(client) });
 }
 
