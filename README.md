@@ -74,6 +74,7 @@ const posts = await guest.databases.listDocuments(db, 'posts');
 // In a route handler: the browser sends `await account.createJWT()`.
 // userFromJwt needs only the public config.
 const user = await userFromJwt(readPublicConfig(process.env), jwtFromRequest); // null when invalid, expired or malformed
+const isAdmin = user?.labels.includes('admin') ?? false; // labels are set only with a server key
 ```
 
 Never pass the `readServerConfig` result to a client component or a log. It keeps the key out of `JSON.stringify`, spreads, `structuredClone` and `console.log`, and as a React prop it serializes only the public fields (React also warns in development that it is not a plain object). Even so, hand client code `readPublicConfig(...)` instead. A spread or copied config has no key, so `createServerClient` refuses it.

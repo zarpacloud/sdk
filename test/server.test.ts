@@ -223,13 +223,20 @@ describe('userFromJwt', () => {
 
   test('returns the user and sends the JWT to the account route', async () => {
     const fn = mockFetch(200, { $id: 'u1', email: 'ana@example.com', name: 'Ana', prefs: {} });
-    await expect(userFromJwt(pub, 'eyJ.good.jwt')).resolves.toEqual({ id: 'u1', email: 'ana@example.com', name: 'Ana' });
+    await expect(userFromJwt(pub, 'eyJ.good.jwt')).resolves.toEqual({ id: 'u1', email: 'ana@example.com', name: 'Ana', labels: [] });
     const [url, init] = fn.mock.calls[0]!;
     expect(String(url)).toBe('https://api.zarpa.run/v1/account');
     const headers = new Headers(init?.headers);
     expect(headers.get('x-appwrite-project')).toBe('p1');
     expect(headers.get('x-appwrite-jwt')).toBe('eyJ.good.jwt');
     expect(headers.has('x-appwrite-key')).toBe(false);
+  });
+
+  test('returns the engine labels (only well-formed strings)', async () => {
+    mockFetch(200, { $id: 'u1', email: 'a@example.com', name: 'A', labels: ['admin', 'vip', 7, '', 'bad label', 'x'.repeat(37), null] });
+    await expect(userFromJwt(pub, 'eyJ.good.jwt')).resolves.toMatchObject({ labels: ['admin', 'vip'] });
+    mockFetch(200, { $id: 'u1', labels: 'admin' });
+    await expect(userFromJwt(pub, 'eyJ.good.jwt')).resolves.toMatchObject({ labels: [] });
   });
 
   test('never sends the server key, even when given the server config', async () => {

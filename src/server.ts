@@ -35,7 +35,16 @@ export interface ZarpaUser {
   id: string;
   email: string;
   name: string;
+  /**
+   * The user's engine labels (each also the role `label:<name>`). Only a
+   * server key can set them, never the user, so `labels.includes('admin')`
+   * is a safe admin gate (ruling P2-C11).
+   */
+  labels: string[];
 }
+
+// The engine's label rule (Appwrite `users.updateLabels`).
+const LABEL_RE = /^[A-Za-z0-9]{1,36}$/;
 
 /**
  * The config returned by readServerConfig. The key sits in a private field
@@ -194,5 +203,8 @@ export async function userFromJwt(cfg: ZarpaPublicConfig, jwt: string): Promise<
     id: body.$id,
     email: typeof body.email === 'string' ? body.email : '',
     name: typeof body.name === 'string' ? body.name : '',
+    labels: Array.isArray(body.labels)
+      ? body.labels.filter((l): l is string => typeof l === 'string' && LABEL_RE.test(l))
+      : [],
   };
 }
