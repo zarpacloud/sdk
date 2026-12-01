@@ -4,7 +4,7 @@
 //   optional: ZARPA_LIVE_COLLECTION, ZARPA_LIVE_DEMO_EMAIL + ZARPA_LIVE_DEMO_PASSWORD
 import { describe, expect, test } from 'vitest';
 import { collection, createBrowserClient, readPublicConfig } from '../src/index.js';
-import { createServerClient, readServerConfig, userFromJwt } from '../src/server.js';
+import { createGuestClient, createServerClient, readServerConfig, userFromJwt } from '../src/server.js';
 
 const L = process.env;
 const live = Boolean(L.ZARPA_LIVE_ENDPOINT && L.ZARPA_LIVE_PROJECT && L.ZARPA_LIVE_DATABASE && L.ZARPA_LIVE_API_KEY);
@@ -18,6 +18,12 @@ const env = {
 describe.skipIf(!live)('live engine', () => {
   test('userFromJwt answers null for a forged token', async () => {
     await expect(userFromJwt(readPublicConfig(env), 'eyJhbGciOiJIUzI1NiJ9.e30.forged')).resolves.toBeNull();
+  });
+
+  test('the guest client is refused what only the key may read', async () => {
+    const { databases } = createGuestClient(readPublicConfig(env));
+    // Listing databases needs databases.read: a key scope no visitor holds.
+    await expect(databases.list()).rejects.toMatchObject({ code: 401 });
   });
 
   test('the browser client has no session and no key', async () => {

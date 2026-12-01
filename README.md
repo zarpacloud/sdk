@@ -61,10 +61,15 @@ const { documents } = await links.list([Query.orderDesc('$createdAt')]);
 
 ```ts
 import { collection, readPublicConfig } from '@zarpa/sdk';
-import { createServerClient, readServerConfig, userFromJwt } from '@zarpa/sdk/server';
+import { createGuestClient, createServerClient, readServerConfig, userFromJwt } from '@zarpa/sdk/server';
 
 const server = readServerConfig(process.env); // keep it in server code only
-const { databases, users } = createServerClient(server);
+const { databases, users, teams } = createServerClient(server); // teams needs teams.* in serverKey.scopes
+
+// Public pages (catalog, blog, sitemap): read as an anonymous visitor, so the
+// engine's permissions hide drafts and private rows. No key, no session.
+const guest = createGuestClient(readPublicConfig(process.env));
+const posts = await guest.databases.listDocuments(db, 'posts');
 
 // In a route handler: the browser sends `await account.createJWT()`.
 // userFromJwt needs only the public config.
@@ -79,7 +84,8 @@ The API key never reaches the browser:
 - Bundlers that build for the browser resolve `"@zarpa/sdk/server"` to a guard module that imports `server-only` and then throws, so server code never lands in a client bundle. Next.js's webpack build reports that import from client code as an error. With Turbopack and other bundlers, the guard throws when the client chunk loads.
 - `readServerConfig` refuses to run when `NEXT_PUBLIC_ZARPA_API_KEY` is set, because Next.js would ship it to every visitor.
 - `createServerClient` throws when `window` exists.
-- `createBrowserClient`, `createServerClient` and `userFromJwt` check the endpoint again (https unless loopback), even for a hand-built config.
+- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result) and sends only the project id: no key, session or JWT.
+- `createBrowserClient`, `createServerClient`, `createGuestClient` and `userFromJwt` check the endpoint again (https unless loopback), even for a hand-built config.
 - `userFromJwt` sends only the project id and the user's JWT, never the key. It returns null for a malformed token without calling the engine, and its errors never include the token.
 
 `"@zarpa/sdk/server"` needs the Node.js runtime: `node-appwrite` does not run on the Edge runtime, and Edge builds resolve the browser guard. Test files that import it should use Vitest's `node` environment: a browser-like environment may resolve the guard instead.

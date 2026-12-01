@@ -1,6 +1,6 @@
 // Server-only entry ("@zarpa/sdk/server"). Holds the API key path; package.json
 // maps browser builds of this entry to server-browser.js.
-import { Client, Databases, Storage, Users } from 'node-appwrite';
+import { Client, Databases, Storage, Teams, Users } from 'node-appwrite';
 import { normalizeEndpoint, readPublicConfig, required, type EnvLike, type ZarpaPublicConfig } from './config.js';
 import { ZarpaConfigError, ZarpaError } from './errors.js';
 
@@ -12,6 +12,20 @@ export interface ZarpaServerClient {
   client: Client;
   databases: Databases;
   users: Users;
+  storage: Storage;
+  /** Needs `teams.read`/`teams.write` on the key (declared in `zarpa.json` `serverKey.scopes`). */
+  teams: Teams;
+}
+
+/**
+ * Server-side client that acts as an anonymous visitor: no key, no session.
+ * Public pages read through it so the engine itself hides what a visitor
+ * may not see (drafts, private rows), instead of the app filtering
+ * key-level reads.
+ */
+export interface ZarpaGuestClient {
+  client: Client;
+  databases: Databases;
   storage: Storage;
 }
 
@@ -83,7 +97,32 @@ export function createServerClient(cfg: ZarpaServerConfig): ZarpaServerClient {
   // Re-checked here: a hand-built config must not send the key over plain http.
   const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
   const client = new Client().setEndpoint(endpoint).setProject(cfg.projectId).setKey(cfg.apiKey);
-  return { client, databases: new Databases(client), users: new Users(client), storage: new Storage(client) };
+  return {
+    client,
+    databases: new Databases(client),
+    users: new Users(client),
+    storage: new Storage(client),
+    teams: new Teams(client),
+  };
+}
+
+/**
+ * node-appwrite client for server code that must read **as a visitor**
+ * (public pages, sitemaps, feeds): it sends only the project id, never a
+ * key, session or JWT, so the engine applies the same permissions it would
+ * to an anonymous browser. Refuses a config that carries `apiKey` (such as
+ * the object from readServerConfig): build it from readPublicConfig.
+ */
+export function createGuestClient(cfg: ZarpaPublicConfig): ZarpaGuestClient {
+  // `in` also sees the prototype getter of readServerConfig's object.
+  if ('apiKey' in cfg) {
+    throw new ZarpaConfigError(
+      'createGuestClient got a config with apiKey; pass readPublicConfig(...) instead. Guest reads must not carry the project key.',
+    );
+  }
+  const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
+  const client = new Client().setEndpoint(endpoint).setProject(cfg.projectId);
+  return Object.freeze({ client, databases: new Databases(client), storage: new Storage(client) });
 }
 
 const JWT_TIMEOUT_MS = 10_000;

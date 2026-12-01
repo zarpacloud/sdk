@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { format, inspect } from 'node:util';
+import { Databases, Storage, Teams } from 'node-appwrite';
 import { describe, expect, test, vi } from 'vitest';
 import { ZarpaConfigError, ZarpaError, type ZarpaPublicConfig } from '../src/index.js';
-import { createServerClient, readServerConfig, userFromJwt } from '../src/server.js';
+import { createGuestClient, createServerClient, readServerConfig, userFromJwt } from '../src/server.js';
 
 const full = {
   NEXT_PUBLIC_ZARPA_ENDPOINT: 'https://api.zarpa.run/v1',
@@ -114,6 +117,63 @@ describe('createServerClient', () => {
     expect(createServerClient({ ...pub, endpoint: 'http://localhost:8790', apiKey: 'zk_x' }).client.config.endpoint).toBe(
       'http://localhost:8790/v1',
     );
+  });
+});
+
+describe('createServerClient teams', () => {
+  test('server client exposes teams', () => {
+    expect(createServerClient(cfg).teams).toBeInstanceOf(Teams);
+  });
+});
+
+/** A loopback server that records request headers and answers an empty list. */
+async function recorder(): Promise<{ endpoint: string; seen: IncomingHttpHeaders[]; close: () => Promise<void> }> {
+  const seen: IncomingHttpHeaders[] = [];
+  const server = createServer((req, res) => {
+    seen.push(req.headers);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ total: 0, documents: [] }));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  return {
+    endpoint: `http://127.0.0.1:${port}/v1`,
+    seen,
+    close: () => new Promise<void>((done) => server.close(() => done())),
+  };
+}
+
+describe('createGuestClient', () => {
+  test('createGuestClient sends no key and refuses a server config', async () => {
+    const rec = await recorder();
+    try {
+      const guest = createGuestClient({ ...pub, endpoint: rec.endpoint });
+      expect(guest.databases).toBeInstanceOf(Databases);
+      expect(guest.storage).toBeInstanceOf(Storage);
+      await guest.databases.listDocuments('main', 'posts');
+      expect(rec.seen).toHaveLength(1);
+      const headers = rec.seen[0]!;
+      expect(headers['x-appwrite-project']).toBe('p1');
+      for (const name of ['x-appwrite-key', 'x-appwrite-session', 'x-appwrite-jwt', 'cookie']) {
+        expect(headers[name], name).toBeUndefined();
+      }
+    } finally {
+      await rec.close();
+    }
+    // The object readServerConfig returns, or any hand-built config with a key.
+    expect(() => createGuestClient(cfg)).toThrow(ZarpaConfigError);
+    expect(() => createGuestClient({ ...pub, apiKey: '' } as never)).toThrow(ZarpaConfigError);
+    expect(() => createGuestClient(cfg)).toThrow(expect.objectContaining({ message: expect.not.stringContaining('zk_secret') }));
+  });
+
+  test('exposes only the services a visitor may use', () => {
+    const guest = createGuestClient(pub) as unknown as Record<string, unknown>;
+    expect(Object.keys(guest).sort()).toEqual(['client', 'databases', 'storage']);
+    expect(Object.isFrozen(guest)).toBe(true);
+  });
+
+  test('re-checks the endpoint of a hand-built config', () => {
+    expect(() => createGuestClient({ ...pub, endpoint: 'http://192.0.2.5/v1' })).toThrow(/https/);
   });
 });
 
