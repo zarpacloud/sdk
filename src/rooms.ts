@@ -218,6 +218,11 @@ function roomError(d: Json): ZarpaRoomError {
   );
 }
 
+/** The account id in a `connected` or `authentication` answer; null for a guest. */
+function userIdOf(user: unknown): string | null {
+  return isObj(user) && typeof user.$id === 'string' ? user.$id : null;
+}
+
 const leftError = (room: string) => new ZarpaRoomError(RoomErrorCode.LEFT, 'The room was left.', { room });
 
 /** The session the Appwrite web SDK would send: `config.session`, else its `cookieFallback` entry. */
@@ -273,14 +278,20 @@ class RoomSocket {
   #ping: ReturnType<typeof setInterval> | undefined;
   #authTimer: ReturnType<typeof setTimeout> | undefined;
   #lastError = '';
+  // The user the engine reported on the first connection (null = guest);
+  // undefined until then. Every later connection must report the same one.
+  #user: string | null | undefined = undefined;
+  // Holds the credential in clear text: private.
+  #key: string;
 
   constructor(
-    readonly key: string,
+    key: string,
     readonly client: ClientLike,
     readonly endpoint: string,
     readonly Ctor: WebSocketCtor,
     opts: { timeoutMs: number; maxQueue: number },
   ) {
+    this.#key = key;
     this.timeoutMs = opts.timeoutMs;
     this.maxQueue = opts.maxQueue;
   }
@@ -379,7 +390,7 @@ class RoomSocket {
         return this.#onConnected(d);
       case 'response':
         if (d.to === 'authentication') {
-          if (this.#phase === 'authenticating') this.#onReady();
+          if (this.#phase === 'authenticating') this.#onReady(userIdOf(d.user));
           return;
         }
         if (typeof d.ref === 'number') this.#settle(d.ref, d, null);
@@ -400,12 +411,13 @@ class RoomSocket {
   #onConnected(d: Json): void {
     if (this.#phase !== 'connecting') return;
     const session = d.user ? '' : sessionOf(this.client);
-    if (!session) return this.#onReady();
+    if (!session) return this.#onReady(userIdOf(d.user));
     // Before any join on this connection: authenticating later, as another
     // user while in a room, is refused by the engine (1003).
     this.#phase = 'authenticating';
     this.#raw({ type: 'authentication', data: { session } });
-    this.#authTimer = setTimeout(() => this.#onReady(), this.timeoutMs);
+    // No answer: the connection is still a guest.
+    this.#authTimer = setTimeout(() => this.#onReady(null), this.timeoutMs);
   }
 
   #onError(d: Json): void {
@@ -413,7 +425,7 @@ class RoomSocket {
     if (typeof d.ref === 'number' && this.#ops.has(d.ref)) return this.#settle(d.ref, null, err);
     if (this.#phase === 'authenticating' && d.room === undefined) {
       // An invalid session: the connection stays, as a guest (the Appwrite SDK does the same).
-      return this.#onReady();
+      return this.#onReady(null);
     }
     const room = typeof d.room === 'string' ? this.rooms.get(d.room) : undefined;
     if (room) return room.onError(err);
@@ -430,9 +442,17 @@ class RoomSocket {
     else op.resolve(data ?? {});
   }
 
-  #onReady(): void {
+  #onReady(user: string | null): void {
     if (this.#phase !== 'connecting' && this.#phase !== 'authenticating') return;
     clearTimeout(this.#authTimer);
+    if (this.#user === undefined) this.#user = user;
+    else if (this.#user !== user) {
+      // The app signed out or switched users while the socket was down. The
+      // rooms belong to the user who joined them: end them instead of
+      // re-joining as someone else (no join, no resume secret, no old meta).
+      this.#end(user === null ? 'signed-out' : 'user-changed', RoomErrorCode.LEFT);
+      return;
+    }
     this.#phase = 'ready';
     clearInterval(this.#ping);
     this.#ping = setInterval(() => this.fire({ type: 'ping', data: {} }), PING_MS);
@@ -483,7 +503,7 @@ class RoomSocket {
     if (this.#phase === 'closed') return;
     if (policy) {
       // The engine asks clients not to retry (credential ended, plan, flood, rooms off).
-      this.#end(why);
+      this.#end(why, CLOSE_POLICY);
       return;
     }
     for (const room of [...this.rooms.values()]) room.onDisconnected();
@@ -495,12 +515,12 @@ class RoomSocket {
     }, backoffDelay(this.#attempt++));
   }
 
-  /** After a policy close: queued commands reject with the reason and every room ends. */
-  #end(reason: string): void {
+  /** Ends every room with `reason`; queued commands reject with `code` and the socket closes. */
+  #end(reason: string, code: number): void {
     this.#phase = 'closed';
     const queue = this.#queue;
     this.#queue = [];
-    for (const out of queue) out.op?.reject(new ZarpaRoomError(CLOSE_POLICY, reason, { room: out.op.room }));
+    for (const out of queue) out.op?.reject(new ZarpaRoomError(code, reason, { room: out.op.room }));
     for (const room of [...this.rooms.values()]) room.finish(reason);
     this.#dispose();
   }
@@ -517,7 +537,7 @@ class RoomSocket {
   }
 
   #dispose(): void {
-    if (sockets.get(this.key) === this) sockets.delete(this.key);
+    if (sockets.get(this.#key) === this) sockets.delete(this.#key);
     this.#phase = 'closed';
     clearTimeout(this.#retry);
     clearInterval(this.#ping);
@@ -855,6 +875,7 @@ class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
     if (this.#phase === 'left') return;
     this.#phase = 'left';
     this.#resume = null;
+    this.#meta = {};
     clearTimeout(this.#retry);
     this.#socket.release(this.id);
     this.#setStatus('left', reason);

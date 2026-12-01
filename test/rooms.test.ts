@@ -656,6 +656,102 @@ describe('rooms: reconnect', () => {
     expect(room.status).toBe('connected');
   });
 
+  test('user_switch_during_reconnect_ends_rooms', async () => {
+    vi.useFakeTimers();
+    const c = client({ jwt: 'h.user-a.s' });
+    const f = fakeWs();
+    const p = rooms.join(c, 'lobby', { WebSocket: f.WS, meta: { name: 'Ana' } });
+    const s1 = f.all[0]!;
+    s1.open({ $id: 'A' });
+    s1.answerJoin('lobby', { self: member(A, { userId: 'A' }), resume: SECRET1 });
+    const room = await p;
+    const status: unknown[] = [];
+    room.on('status', (st, reason) => status.push(reason === undefined ? st : [st, reason]));
+    s1.drop(1006);
+    const queued = room.send('hello').catch((e: unknown) => e);
+    // While the socket is down the app signs A out and B in on the same Client.
+    c.config.jwt = 'h.user-b.s';
+    await vi.advanceTimersByTimeAsync(1000);
+    const s2 = f.all[1]!;
+    expect(s2.url).toContain('jwt=h.user-b.s');
+    s2.open({ $id: 'B' });
+    expect(s2.ofType('join')).toEqual([]);
+    expect(s2.ofType('send')).toEqual([]);
+    expect(JSON.stringify(s2.sent)).not.toContain(SECRET1);
+    expect(JSON.stringify(s2.sent)).not.toContain('Ana');
+    expect(status).toEqual(['reconnecting', ['left', 'user-changed']]);
+    expect(await queued).toMatchObject({ code: RoomErrorCode.LEFT });
+    expect(s2.closed?.code).toBe(1000);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(f.all).toHaveLength(2);
+  });
+
+  test('sign_out_during_reconnect_ends_rooms', async () => {
+    vi.useFakeTimers();
+    const c = client();
+    let fallback: Record<string, string> = { [`a_session_${c.config.project}`]: 'sess-a' };
+    vi.stubGlobal('window', { localStorage: { getItem: (k: string) => (k === 'cookieFallback' ? JSON.stringify(fallback) : null) } });
+    const f = fakeWs();
+    const p = rooms.join(c, 'lobby', { WebSocket: f.WS, meta: { name: 'Ana' } });
+    const s1 = f.all[0]!;
+    s1.open(null);
+    s1.push({ type: 'response', data: { to: 'authentication', success: true, user: { $id: 'A' } } });
+    s1.answerJoin('lobby', { self: member(A, { userId: 'A' }), resume: SECRET1 });
+    const room = await p;
+    const status: unknown[] = [];
+    room.on('status', (st, reason) => status.push(reason === undefined ? st : [st, reason]));
+    s1.drop(1006);
+    fallback = {}; // signed out: the next connection is a guest
+    await vi.advanceTimersByTimeAsync(1000);
+    const s2 = f.all[1]!;
+    s2.open(null);
+    expect(s2.sent).toEqual([]);
+    expect(status).toEqual(['reconnecting', ['left', 'signed-out']]);
+    expect(room.self.meta).toEqual({});
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('expired_session_during_reconnect_ends_rooms', async () => {
+    vi.useFakeTimers();
+    const c = client({ session: 'sess-a' });
+    const f = fakeWs();
+    const p = rooms.join(c, 'lobby', { WebSocket: f.WS });
+    const s1 = f.all[0]!;
+    s1.open(null);
+    s1.push({ type: 'response', data: { to: 'authentication', success: true, user: { $id: 'A' } } });
+    s1.answerJoin('lobby', { self: member(A, { userId: 'A' }), resume: SECRET1 });
+    const room = await p;
+    s1.drop(1006);
+    await vi.advanceTimersByTimeAsync(1000);
+    const s2 = f.all[1]!;
+    s2.open(null);
+    // The session is refused: the connection would run as a guest.
+    s2.push({ type: 'error', data: { code: 1003, message: 'Session is not valid.' } });
+    expect(s2.ofType('join')).toEqual([]);
+    expect(room.status).toBe('left');
+  });
+
+  test('jwt_refresh_same_user_still_resumes', async () => {
+    vi.useFakeTimers();
+    const c = client({ jwt: 'h.user-a.1' });
+    const f = fakeWs();
+    const p = rooms.join(c, 'lobby', { WebSocket: f.WS });
+    f.all[0]!.open({ $id: 'A' });
+    f.all[0]!.answerJoin('lobby', { self: member(A, { userId: 'A' }), resume: SECRET1 });
+    const room = await p;
+    f.all[0]!.drop(1006);
+    c.config.jwt = 'h.user-a.2'; // a fresh JWT for the same user
+    await vi.advanceTimersByTimeAsync(1000);
+    const s2 = f.all[1]!;
+    expect(s2.url).toContain('jwt=h.user-a.2');
+    s2.open({ $id: 'A' });
+    expect(s2.lastOf('join').data.resume).toEqual({ memberId: A, secret: SECRET1 });
+    s2.answerJoin('lobby', { self: member(A, { userId: 'A' }), resume: SECRET2 });
+    expect(room.status).toBe('connected');
+    expect(room.self.memberId).toBe(A);
+  });
+
   test('left_resumed_on_an_old_socket_is_ignored', async () => {
     vi.useFakeTimers();
     const { room, sock, f } = await joined();
