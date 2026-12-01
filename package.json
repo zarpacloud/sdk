@@ -6,7 +6,7 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OmeniusCorp/zarpa-sdk.git"
+    "url": "git+https://github.com/zarpacloud/sdk.git"
   },
   "engines": {
     "node": ">=20"
