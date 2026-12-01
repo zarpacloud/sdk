@@ -4,6 +4,9 @@ import { Client, Databases, Storage, Teams, Users } from 'node-appwrite';
 import { normalizeEndpoint, readPublicConfig, required, type EnvLike, type ZarpaPublicConfig } from './config.js';
 import { ZarpaConfigError, ZarpaError } from './errors.js';
 
+export { createGuestClient, guestHeaders } from './guest.js';
+export type { GuestDatabases, GuestStorage, ZarpaGuestClient } from './guest.js';
+
 export interface ZarpaServerConfig extends ZarpaPublicConfig {
   readonly apiKey: string;
 }
@@ -17,19 +20,6 @@ export interface ZarpaServerClient {
   teams: Teams;
 }
 
-/**
- * Server-side client that acts as an anonymous visitor: no key, no session.
- * Public pages read through it so the engine itself hides what a visitor
- * may not see (drafts, private rows), instead of the app filtering
- * key-level reads. Its `client` refuses every credential setter (`setKey`,
- * `setJWT`, `setSession`, `setBearer`, and `addHeader` with an auth header),
- * so a cached guest client can never turn into an authenticated one.
- */
-export interface ZarpaGuestClient {
-  client: Client;
-  databases: Databases;
-  storage: Storage;
-}
 
 export interface ZarpaUser {
   id: string;
@@ -115,47 +105,6 @@ export function createServerClient(cfg: ZarpaServerConfig): ZarpaServerClient {
     storage: new Storage(client),
     teams: new Teams(client),
   });
-}
-
-// Headers that would make a guest request act as someone (lower-cased).
-const AUTH_HEADER = /^(x-appwrite-(key|jwt|session|impersonate-.*)|authorization|cookie)$/;
-
-/** Pins `client` as a guest: every way to attach a credential throws. */
-function lockGuest(client: Client): Client {
-  const refuse = (what: string) => () => {
-    throw new ZarpaConfigError(`The guest client cannot ${what}; use createServerClient for key access.`);
-  };
-  const pin = (name: string, value: unknown) =>
-    Object.defineProperty(client, name, { value, writable: false, configurable: false, enumerable: false });
-  pin('setKey', refuse('carry an API key'));
-  pin('setJWT', refuse('carry a JWT'));
-  pin('setSession', refuse('carry a session'));
-  pin('setBearer', refuse('carry a bearer token'));
-  const addHeader = client.addHeader.bind(client);
-  pin('addHeader', (header: string, value: string) => {
-    if (AUTH_HEADER.test(String(header).toLowerCase())) refuse(`send the ${header} header`)();
-    return addHeader(header, value);
-  });
-  return client;
-}
-
-/**
- * node-appwrite client for server code that must read **as a visitor**
- * (public pages, sitemaps, feeds): it sends only the project id, never a
- * key, session or JWT, so the engine applies the same permissions it would
- * to an anonymous browser. Refuses a config that carries `apiKey` (such as
- * the object from readServerConfig): build it from readPublicConfig.
- */
-export function createGuestClient(cfg: ZarpaPublicConfig): ZarpaGuestClient {
-  // `in` also sees the prototype getter of readServerConfig's object.
-  if ('apiKey' in cfg) {
-    throw new ZarpaConfigError(
-      'createGuestClient got a config with apiKey; pass readPublicConfig(...) instead. Guest reads must not carry the project key.',
-    );
-  }
-  const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
-  const client = lockGuest(new Client().setEndpoint(endpoint).setProject(cfg.projectId));
-  return Object.freeze({ client, databases: new Databases(client), storage: new Storage(client) });
 }
 
 const JWT_TIMEOUT_MS = 10_000;

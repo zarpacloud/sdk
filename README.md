@@ -69,7 +69,8 @@ const { databases, users, teams } = createServerClient(server); // teams needs t
 // Public pages (catalog, blog, sitemap): read as an anonymous visitor, so the
 // engine's permissions hide drafts and private rows. No key, no session.
 const guest = createGuestClient(readPublicConfig(process.env));
-const posts = await guest.databases.listDocuments(db, 'posts');
+const posts = await guest.databases.listDocuments({ databaseId: db, collectionId: 'posts' });
+const cover = guest.storage.fileViewUrl({ bucketId: 'covers', fileId }); // for <img src>, public files only
 
 // In a route handler: the browser sends `await account.createJWT()`.
 // userFromJwt needs only the public config.
@@ -85,7 +86,8 @@ The API key never reaches the browser:
 - Bundlers that build for the browser resolve `"@zarpa/sdk/server"` to a guard module that imports `server-only` and then throws, so server code never lands in a client bundle. Next.js's webpack build reports that import from client code as an error. With Turbopack and other bundlers, the guard throws when the client chunk loads.
 - `readServerConfig` refuses to run when `NEXT_PUBLIC_ZARPA_API_KEY` is set, because Next.js would ship it to every visitor.
 - `createServerClient` throws when `window` exists.
-- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result) and sends only the project id: no key, session or JWT. Its `client` throws on `setKey`, `setJWT`, `setSession`, `setBearer` and on `addHeader` with an auth header, so a cached guest client cannot become authenticated. `createServerClient`'s result is frozen too.
+- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result). It has no raw client: only `databases.getDocument`/`listDocuments` (writes reject without a request; `collection()` works for reads) and `storage.getFile`/`getFileView`/`getFileDownload`/`fileViewUrl`/`fileDownloadUrl`. Every request is built at send time from an allowlist of three headers (`accept`, `x-appwrite-project`, `x-appwrite-response-format`), so no key, JWT, session, impersonation, cookie, `X-Fallback-Cookies` or `Authorization` header can ever be sent. Its endpoint and project are fixed when it is created, redirects are never followed, and the returned objects are frozen. A cached guest client therefore cannot become authenticated.
+- `createServerClient`'s result is frozen.
 - `createBrowserClient`, `createServerClient`, `createGuestClient` and `userFromJwt` check the endpoint again (https unless loopback), even for a hand-built config.
 - `userFromJwt` sends only the project id and the user's JWT, never the key. It returns null for a malformed token without calling the engine, and its errors never include the token.
 

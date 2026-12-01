@@ -20,10 +20,12 @@ describe.skipIf(!live)('live engine', () => {
     await expect(userFromJwt(readPublicConfig(env), 'eyJhbGciOiJIUzI1NiJ9.e30.forged')).resolves.toBeNull();
   });
 
-  test('the guest client is refused what only the key may read', async () => {
-    const { databases } = createGuestClient(readPublicConfig(env));
-    // Listing databases needs databases.read: a key scope no visitor holds.
-    await expect(databases.list()).rejects.toMatchObject({ code: 401 });
+  test('the guest client reads as a visitor', async () => {
+    const guest = createGuestClient(readPublicConfig(env));
+    // An unknown collection: the engine answers as it would to a browser.
+    await expect(
+      guest.databases.listDocuments({ databaseId: env.NEXT_PUBLIC_ZARPA_DATABASE!, collectionId: 'zarpa-live-missing' }),
+    ).rejects.toSatisfy((e: unknown) => [401, 404].includes((e as { code?: number }).code ?? 0));
   });
 
   test('the browser client has no session and no key', async () => {
