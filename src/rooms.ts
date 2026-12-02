@@ -19,12 +19,17 @@
 //   message). A client state write under `stateWriters: "server"` gets 4405.
 // - Server-authority frames come `from: {server: true}` and state written
 //   by the server has `by: "server"`.
+// - A publishable key travels as `key=` on the handshake (a WebSocket cannot
+//   carry custom headers); the SDK reads it from the client's headers.
+import { clientKeyOf } from './client-key.js';
 import { normalizeEndpoint } from './config.js';
 import { RoomErrorCode, ZarpaConfigError, ZarpaRoomError } from './errors.js';
 
 /** Anything shaped like an `appwrite` or `node-appwrite` `Client`. */
 export interface ClientLike {
   config: { endpoint: string; project: string; jwt?: string; session?: string };
+  /** Read for the publishable key (`X-Zarpa-Client-Key`), which the handshake carries as `key=`. */
+  headers?: Record<string, string>;
 }
 
 /** The part of the standard `WebSocket` this client uses (browsers, Node 22+, Bun, the `ws` package). */
@@ -296,6 +301,7 @@ class RoomSocket {
     readonly endpoint: string,
     readonly Ctor: WebSocketCtor,
     opts: { timeoutMs: number; maxQueue: number },
+    readonly clientKey: string | undefined,
   ) {
     this.#key = key;
     this.timeoutMs = opts.timeoutMs;
@@ -364,6 +370,7 @@ class RoomSocket {
     const jwt = this.client.config.jwt;
     let url = `${this.endpoint.replace(/^http/, 'ws')}/zarpa/rooms/ws?project=${encodeURIComponent(project)}`;
     if (jwt) url += `&jwt=${encodeURIComponent(jwt)}`;
+    if (this.clientKey) url += `&key=${encodeURIComponent(this.clientKey)}`;
     let ws: WebSocketLike;
     try {
       ws = new this.Ctor(url);
@@ -941,13 +948,19 @@ async function join<M = unknown, S extends Record<string, unknown> = Record<stri
   if (!isObj(meta)) throw new ZarpaRoomError(1003, 'Invalid meta: an object is required.', { room: roomId });
   // Refuses plain http to a remote host: the session or JWT would travel in clear text.
   const endpoint = normalizeEndpoint(client.config.endpoint, 'endpoint');
-  const key = [endpoint, client.config.project, client.config.jwt ?? '', sessionOf(client), opts.connection ?? ''].join('\n');
+  // Throws before any connection when the client carries a secret key where the publishable one belongs.
+  const clientKey = clientKeyOf(client);
+  const key = [endpoint, client.config.project, client.config.jwt ?? '', sessionOf(client), clientKey ?? '', opts.connection ?? ''].join('\n');
   let socket = sockets.get(key);
   if (!socket) {
-    socket = new RoomSocket(key, client, endpoint, Ctor, {
-      timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      maxQueue: opts.maxQueue ?? DEFAULT_MAX_QUEUE,
-    });
+    socket = new RoomSocket(
+      key,
+      client,
+      endpoint,
+      Ctor,
+      { timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxQueue: opts.maxQueue ?? DEFAULT_MAX_QUEUE },
+      clientKey,
+    );
     sockets.set(key, socket);
   }
   if (socket.rooms.has(roomId)) throw new ZarpaRoomError(1003, 'Already in this room.', { room: roomId });

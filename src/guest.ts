@@ -6,7 +6,7 @@
 // at send time, against an endpoint fixed at creation, and nothing in the
 // returned object can be reconfigured.
 import { AppwriteException, type Models } from 'node-appwrite';
-import { normalizeEndpoint, type ZarpaPublicConfig } from './config.js';
+import { checkClientKey, CLIENT_KEY_HEADER, normalizeEndpoint, type ZarpaPublicConfig } from './config.js';
 import { ZarpaConfigError } from './errors.js';
 
 type Target = { databaseId: string; collectionId: string };
@@ -53,9 +53,10 @@ const TIMEOUT_MS = 15_000;
 /**
  * The only header names a guest request may carry; any other name is
  * dropped at send time. Credentials (key, JWT, session, impersonation,
- * cookie, X-Fallback-Cookies, Authorization) are therefore never sent.
+ * cookie, X-Fallback-Cookies, Authorization) are therefore never sent. The
+ * publishable key is not a credential: it never changes who the request is.
  */
-const ALLOWED_HEADERS = new Set(['accept', 'x-appwrite-project', 'x-appwrite-response-format']);
+const ALLOWED_HEADERS = new Set(['accept', 'x-appwrite-project', 'x-appwrite-response-format', CLIENT_KEY_HEADER.toLowerCase()]);
 
 /** Keeps only allowlisted header names (case-insensitive). Exported for tests. */
 export function guestHeaders(headers: Record<string, string>): Record<string, string> {
@@ -90,15 +91,19 @@ export function createGuestClient(cfg: ZarpaPublicConfig): ZarpaGuestClient {
   const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
   const project = seg('projectId', cfg.projectId);
   const projectId = cfg.projectId;
+  // Fixed at creation too; a secret key put here is refused.
+  const clientKey = cfg.clientKey === undefined ? undefined : checkClientKey(cfg.clientKey, 'clientKey');
 
   async function send(path: string, query: string[] | undefined, as: 'json' | 'bytes'): Promise<any> {
     const url = new URL(`${endpoint}${path}`);
     for (const q of query ?? []) url.searchParams.append('queries[]', q);
-    const headers = guestHeaders({
+    const base: Record<string, string> = {
       accept: as === 'json' ? 'application/json' : '*/*',
       'x-appwrite-project': projectId,
       'x-appwrite-response-format': RESPONSE_FORMAT,
-    });
+    };
+    if (clientKey) base[CLIENT_KEY_HEADER.toLowerCase()] = clientKey;
+    const headers = guestHeaders(base);
     // Never follow a redirect: it could lead anywhere, and the engine sends none for reads.
     const res = await fetch(url, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) {

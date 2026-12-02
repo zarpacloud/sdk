@@ -2,11 +2,13 @@
 
 Thin TypeScript helpers over the official `appwrite` and `node-appwrite` SDKs, configured for a [Zarpa](https://github.com/OmeniusCorp) endpoint. Zarpa templates use it; any app on a Zarpa project can too.
 
-It adds five things and wraps nothing else:
+It adds these things and wraps nothing else:
 
-- config readers for the variables `zarpa init` writes to `.env.local`;
-- browser and server clients built from that config;
+- config readers for the variables `zarpa init` writes to `.env.local`, including the publishable key;
+- browser, server, session and guest clients built from that config;
 - typed collections with safe paging (`listAll`, `listUpTo`);
+- sign-in with Google, GitHub or Microsoft through the cookie-less OAuth2 token flow (`auth`);
+- file links: file-token links and stateless signed URLs (`files`);
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
 - `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
 
@@ -33,9 +35,31 @@ npm install node-appwrite@32.1.0   # only if you use "@zarpa/sdk/server"
 | `NEXT_PUBLIC_ZARPA_ENDPOINT` | browser + server | `zarpa init` (`https://api.zarpa.run/v1`, or `http://localhost:<port>/v1` in dev) |
 | `NEXT_PUBLIC_ZARPA_PROJECT` | browser + server | `zarpa init` |
 | `NEXT_PUBLIC_ZARPA_DATABASE` | browser + server | `zarpa init` |
-| `ZARPA_API_KEY` | server only | `zarpa init` |
+| `NEXT_PUBLIC_ZARPA_CLIENT_KEY` | browser + server (optional) | `zarpa init` (a publishable key, `zpk_…`) |
+| `ZARPA_API_KEY` | server only | `zarpa init` (a secret key, `zk_…`) |
 
 The endpoint must use `https`. Plain `http` is accepted only for `localhost`, `127.0.0.0/8` and `::1`. It is the API root: `https://host/v1`, or `https://host/<prefix>/v1` for an engine served under a path prefix. A bare host gets `/v1` added; any other path is refused.
+
+## Publishable key
+
+A publishable key (`zpk_…`) is public by design. It identifies and rate-limits an app, and can be limited to the project's platforms (web hosts, Android package, iOS bundle). It never authenticates: a request that carries it is still a guest or the signed-in user. A secret key (`zk_…`) is the opposite: it acts as the server and must never reach a browser or an app bundle.
+
+When `NEXT_PUBLIC_ZARPA_CLIENT_KEY` is set, `readPublicConfig` returns it as `clientKey`, and the SDK sends it as `X-Zarpa-Client-Key` (or `key=` where a header is impossible) on every guest and user request:
+
+| Where | How it is sent |
+| --- | --- |
+| `createBrowserClient` | header on every request of the web client |
+| `rooms.join` | `key=` on the WebSocket handshake (read from the client's headers) |
+| `auth.oauthUrl` | `key=` on the OAuth2 start URL |
+| `createGuestClient`, `userFromJwt`, `createSessionClient` (server) | header |
+| `applyClientKey(client, cfg)` | header on any `appwrite` / `node-appwrite` client you build yourself |
+| `createServerClient` | not sent: secret-key requests never need it, and it would spend the app's per-key rate limit on backend work |
+
+Once the project turns `requireClientKey` on, a guest or user request without a valid publishable key gets `401 general_client_key_required`. That includes server-side rendering: an SSR page that reads as a visitor or as the signed-in user must use the guest client, `createSessionClient` or `applyClientKey`. File `view`/`download`/`preview` reads, OAuth2 callbacks and secret-key requests are exempt.
+
+Secret keys are refused wherever the SDK expects a publishable one, with a message that says to rotate the key and never with the value: `readPublicConfig` (a `zk_`, `zfx_` or `zat_` value in `NEXT_PUBLIC_ZARPA_CLIENT_KEY`), `createBrowserClient`, `createGuestClient`, `createSessionClient`, `applyClientKey`, `rooms.join` and `auth.oauthUrl` (a secret in the client's `X-Zarpa-Client-Key` header). The reverse mistake is refused too: `readServerConfig` refuses a `zpk_` value in `ZARPA_API_KEY`.
+
+**Not covered:** the Appwrite web SDK's own realtime (`client.subscribe`) builds its WebSocket URL itself and cannot carry `key=`. With `requireClientKey` on, its handshake is refused; rooms (`rooms.join`) are not affected.
 
 ## Browser
 
@@ -48,6 +72,7 @@ const cfg = readPublicConfig({
   NEXT_PUBLIC_ZARPA_ENDPOINT: process.env.NEXT_PUBLIC_ZARPA_ENDPOINT,
   NEXT_PUBLIC_ZARPA_PROJECT: process.env.NEXT_PUBLIC_ZARPA_PROJECT,
   NEXT_PUBLIC_ZARPA_DATABASE: process.env.NEXT_PUBLIC_ZARPA_DATABASE,
+  NEXT_PUBLIC_ZARPA_CLIENT_KEY: process.env.NEXT_PUBLIC_ZARPA_CLIENT_KEY, // optional
 });
 const { account, databases } = createBrowserClient(cfg);
 
@@ -62,7 +87,7 @@ const { documents } = await links.list([Query.orderDesc('$createdAt')]);
 
 ```ts
 import { collection, readPublicConfig } from '@zarpa/sdk';
-import { createGuestClient, createServerClient, readServerConfig, userFromJwt } from '@zarpa/sdk/server';
+import { createGuestClient, createServerClient, createSessionClient, readServerConfig, userFromJwt } from '@zarpa/sdk/server';
 
 const server = readServerConfig(process.env); // keep it in server code only
 const { databases, users, teams } = createServerClient(server); // teams needs teams.* in serverKey.scopes
@@ -77,6 +102,11 @@ const cover = guest.storage.fileViewUrl({ bucketId: 'covers', fileId }); // for 
 // userFromJwt needs only the public config.
 const user = await userFromJwt(readPublicConfig(process.env), jwtFromRequest); // null when invalid, expired or malformed
 const isAdmin = user?.labels.includes('admin') ?? false; // labels are set only with a server key
+
+// Server-side rendering as the signed-in user: the session secret (the
+// `a_session_<project>` cookie value) or a JWT, never a key. Sends the
+// publishable key, so it keeps working with requireClientKey on.
+const { account: me, databases: mine } = createSessionClient(readPublicConfig(process.env), { session: sessionSecret });
 ```
 
 Never pass the `readServerConfig` result to a client component or a log. It keeps the key out of `JSON.stringify`, spreads, `structuredClone` and `console.log`, and as a React prop it serializes only the public fields (React also warns in development that it is not a plain object). Even so, hand client code `readPublicConfig(...)` instead. A spread or copied config has no key, so `createServerClient` refuses it.
@@ -87,7 +117,8 @@ The API key never reaches the browser:
 - Bundlers that build for the browser resolve `"@zarpa/sdk/server"` to a guard module that imports `server-only` and then throws, so server code never lands in a client bundle. Next.js's webpack build reports that import from client code as an error. With Turbopack and other bundlers, the guard throws when the client chunk loads.
 - `readServerConfig` refuses to run when `NEXT_PUBLIC_ZARPA_API_KEY` is set, because Next.js would ship it to every visitor.
 - `createServerClient` throws when `window` exists.
-- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result). It has no raw client: only `databases.getDocument`/`listDocuments` (writes reject without a request; `collection()` works for reads) and `storage.getFile`/`getFileView`/`getFileDownload`/`fileViewUrl`/`fileDownloadUrl`. Every request is built at send time from an allowlist of three headers (`accept`, `x-appwrite-project`, `x-appwrite-response-format`), so no key, JWT, session, impersonation, cookie, `X-Fallback-Cookies` or `Authorization` header can ever be sent. Its endpoint and project are fixed when it is created, redirects are never followed, and the returned objects are frozen. A cached guest client therefore cannot become authenticated.
+- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result). It has no raw client: only `databases.getDocument`/`listDocuments` (writes reject without a request; `collection()` works for reads) and `storage.getFile`/`getFileView`/`getFileDownload`/`fileViewUrl`/`fileDownloadUrl`. Every request is built at send time from an allowlist of four headers (`accept`, `x-appwrite-project`, `x-appwrite-response-format` and the publishable key's `x-zarpa-client-key`, which is not a credential), so no key, JWT, session, impersonation, cookie, `X-Fallback-Cookies` or `Authorization` header can ever be sent. Its endpoint and project are fixed when it is created, redirects are never followed, and the returned objects are frozen. A cached guest client therefore cannot become authenticated.
+- `createSessionClient` refuses a config with `apiKey`: a user request must never carry the key. Its result is frozen.
 - `createServerClient`'s result is frozen.
 - `createBrowserClient`, `createServerClient`, `createGuestClient` and `userFromJwt` check the endpoint again (https unless loopback), even for a hand-built config.
 - `userFromJwt` sends only the project id and the user's JWT, never the key. It returns null for a malformed token without calling the engine, and its errors never include the token.
@@ -117,6 +148,75 @@ Neither returns a partial list silently. When more than `max` documents match, `
 The Zarpa engine serves the Appwrite `Databases` document routes, which `appwrite` marks `@deprecated` in favor of `TablesDB`. Editors may show those calls struck through. A `TablesDB`-shaped helper will follow when the engine serves those routes.
 
 `ID`, `Query`, `Permission`, `Role` and `Models` are re-exported from `appwrite`.
+
+## Sign in with Google, GitHub or Microsoft (OAuth2)
+
+The engine serves Appwrite's OAuth2 routes for Google, GitHub and Microsoft (others answer `501`). Use the **token flow**: it needs no cookie at all, so it works across domains, in apps and from a server. The engine validates its callback with a server-signed state, lets each flow complete once, and sends the browser to your `success` URL with `?userId=&secret=&state=`; the secret is good once, for 60 seconds.
+
+That return URL is a bearer: someone could finish a sign-in with their own provider account and send the URL to a victim, whose app would then sign the victim in to the attacker's account (login CSRF). So keep your own random `state` for every sign-in and exchange the secret only when the state that comes back is the one you kept. `auth.oauthUrl` makes the state; `auth.completeOAuth` checks it before anything else.
+
+```ts
+'use client';
+import { auth, createBrowserClient, readPublicConfig } from '@zarpa/sdk';
+
+const { client, account } = createBrowserClient(readPublicConfig({ /* NEXT_PUBLIC_ZARPA_* as above */ }));
+
+// 1. On the sign-in button.
+const { url, state } = auth.oauthUrl(client, 'google', {
+  success: `${location.origin}/auth/done`,   // a page of one of the project's platforms
+  failure: `${location.origin}/auth/failed`, // optional; gets ?error=<json>&state=
+});
+sessionStorage.setItem('oauth-state', state);
+location.assign(url);
+
+// 2. On /auth/done (and /auth/failed).
+try {
+  await auth.completeOAuth(account, location.search, { state: sessionStorage.getItem('oauth-state') ?? '' });
+} finally {
+  sessionStorage.removeItem('oauth-state');
+  history.replaceState(null, '', location.pathname); // drop the one-time secret from the address bar
+}
+```
+
+| Call | What it does |
+| --- | --- |
+| `auth.oauthUrl(client, provider, { success, failure?, scopes?, state? })` | Returns `{ url, state }`. `url` is the engine's `/v1/account/tokens/oauth2/<provider>` start URL, the same one `account.createOAuth2Token` builds, plus `key=` when the client carries a publishable key. Without `state` a random one (32 bytes) is made; your own must be 16 to 256 printable ASCII characters. `success`/`failure` must not carry `userId`, `secret`, `state` or `error` (the engine adds them). |
+| `auth.completeOAuth(account, returned, { state })` | `returned` is the return page's URL, its `location.search` or its `URLSearchParams`. Refuses a return whose state is not the one kept (`ZarpaError`, type `oauth_state_mismatch`, no request), turns an engine refusal (`?error=`) into a `ZarpaError` with its `status` and `type` (`project_provider_disabled`, `user_oauth2_unauthorized`, …), then calls `account.createSession({ userId, secret })` and returns the session. Errors never contain the secret. |
+| `auth.checkOAuthState(expected, received)` | The comparison `completeOAuth` uses (length and content, not short-circuiting), for apps that exchange the secret themselves. |
+
+**From a server (SSR).** Start: generate the URL in a route handler, keep `state` in an `HttpOnly` cookie of your app (or the server session) and redirect to `url`. Finish: in the `success` route call `auth.completeOAuth(new Account(new Client().setEndpoint(…).setProject(…)), request.url, { state: cookieState })` with a `node-appwrite` client without a key; set the returned session's `secret` as your session cookie and use `createSessionClient` from then on.
+
+Linking follows Appwrite (owner decision): a provider sign-in whose verified email matches an existing user signs in to that user. See the engine's console API docs for the pre-registration risk this implies. Provider access and refresh tokens are never stored (`providerAccessToken` is always `""`).
+
+## File links
+
+Two ways to let someone open one private file without a session. Both are bearer links: whoever holds one reads that file, so send them only to who should see it. File reads never need the publishable key.
+
+| | File token | Signed URL |
+| --- | --- | --- |
+| Created with | `node-appwrite` `Tokens.createFileToken` (key with `tokens.write`) | `files.signedUrl` (server, key with `tokens.write`) |
+| Stored | one row per token (list, change expiry, delete) | nothing |
+| Expiry | optional, any future date | 60 s to 7 days |
+| Revoke | delete that token | `files.revokeSignedUrls`: every signed link of the file at once |
+
+```ts
+// Server: create a token, hand its secret to the page.
+import { Tokens } from 'node-appwrite';
+import { createServerClient, files, readServerConfig } from '@zarpa/sdk/server';
+
+const { client } = createServerClient(readServerConfig(process.env));
+const token = await new Tokens(client).createFileToken({ bucketId: 'invoices', fileId, expire: inOneDay });
+
+// Or sign a link without storing anything (expiresIn in seconds; preview params need mode 'preview').
+const { url, expire } = await files.signedUrl(client, { bucketId: 'avatars', fileId, mode: 'preview', width: 256, expiresIn: 3600 });
+await files.revokeSignedUrls(client, { bucketId: 'avatars', fileId }); // kills every signed link of that file
+
+// Browser (or server): turn a token secret into a link for <img src> or a download.
+import { files as links } from '@zarpa/sdk';
+const src = links.tokenUrl(cfg, { bucketId: 'invoices', fileId, token: token.secret, mode: 'download' });
+```
+
+`files.tokenUrl(clientOrConfig, { bucketId, fileId, token, mode?, width?, height?, gravity?, quality?, output? })` builds `<endpoint>/storage/buckets/<b>/files/<f>/<mode>?project=…&token=…` without a request. `files.signedUrl` and `files.revokeSignedUrls` are exported only from `@zarpa/sdk/server`. When the engine runs without a public endpoint it answers a path; `signedUrl` resolves it on the endpoint's origin.
 
 ## Rooms
 
@@ -178,7 +278,7 @@ await room.leave();
 
 Errors are `ZarpaRoomError` with the engine's `code`: `1003` malformed, `1013` room busy (retry), `4403` not allowed, `4404` no rule or no such member, `4409` state conflict (with `version`), `4413` too large, `4429` room full or rate exceeded. The SDK's own codes are negative (`RoomErrorCode`): `TIMEOUT` (no answer in 10 s), `DISCONNECTED` (the connection dropped while the call was in flight; it may or may not have been applied), `QUEUE_FULL`, `LEFT`. A policy close (1008: session ended, plan without rooms, flood) rejects with code `1008` and the engine's reason.
 
-**Connection.** Rooms joined with the same endpoint, project and credential share one WebSocket at `<endpoint>/zarpa/rooms/ws?project=…` (`&jwt=…` with `client.setJWT`). A signed-in browser sends its session (`config.session`, else the `cookieFallback` entry, like the Appwrite SDK) right after `connected` and before any join; the engine refuses a switch to another user while the socket is in a room, so a new join with a different credential gets its own socket. Each socket is pinned to the user the engine reported on its first connection: if a reconnect comes back as another user or as a guest (the app signed out, or switched users, while the socket was down), every room on it ends with `status('left', 'user-changed')` or `status('left', 'signed-out')` instead of re-joining. No join, resume secret or old presence `meta` is sent, and queued calls reject with `LEFT`. A refreshed JWT for the same user keeps resuming. Pass `{ connection: 'bot-2' }` to force a separate socket (several guest bots in one process). Node 22+, Bun and browsers have a global `WebSocket`; on older Node pass `{ WebSocket }` from the `ws` package, or `rooms.join` throws `ZarpaConfigError`.
+**Connection.** Rooms joined with the same endpoint, project and credential share one WebSocket at `<endpoint>/zarpa/rooms/ws?project=…` (`&jwt=…` with `client.setJWT`, `&key=…` when the client carries a publishable key). A signed-in browser sends its session (`config.session`, else the `cookieFallback` entry, like the Appwrite SDK) right after `connected` and before any join; the engine refuses a switch to another user while the socket is in a room, so a new join with a different credential gets its own socket. Each socket is pinned to the user the engine reported on its first connection: if a reconnect comes back as another user or as a guest (the app signed out, or switched users, while the socket was down), every room on it ends with `status('left', 'user-changed')` or `status('left', 'signed-out')` instead of re-joining. No join, resume secret or old presence `meta` is sent, and queued calls reject with `LEFT`. A refreshed JWT for the same user keeps resuming. Pass `{ connection: 'bot-2' }` to force a separate socket (several guest bots in one process). Node 22+, Bun and browsers have a global `WebSocket`; on older Node pass `{ WebSocket }` from the `ws` package, or `rooms.join` throws `ZarpaConfigError`.
 
 **Reconnecting.** After a drop (any close but 1008) the SDK reconnects with backoff 1 s, 2 s, 5 s, 10 s, then every 30 s (±20 % jitter), emits `status('reconnecting')`, re-joins every room with its last `meta`, and emits `status('connected')`. Inside the rule's grace window (`graceSeconds`, 30 s by default) the re-join resumes the same member: same `memberId`, and the others see a presence update instead of a leave and a join. The resume secret rotates on every join; the SDK keeps only the newest, in memory, and never writes it to storage. After the window the engine answers with a new member. Members and state are replaced from the engine's snapshot, and listeners get one `presence` and one `state` event (`by: 'resync'`) for what changed. Calls made while offline wait in a queue (256 by default, `maxQueue`) and go out after the re-join; their timeout starts when they are sent. Messages sent while you were away are not replayed: after `status('connected')`, re-read anything else the page shows and re-seed state you own.
 

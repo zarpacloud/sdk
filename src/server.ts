@@ -1,14 +1,31 @@
 // Server-only entry ("@zarpa/sdk/server"). Holds the API key path; package.json
 // maps browser builds of this entry to server-browser.js.
-import { Client, Databases, Storage, Teams, Users } from 'node-appwrite';
-import { normalizeEndpoint, readPublicConfig, required, type EnvLike, type ZarpaPublicConfig } from './config.js';
+import { Account, Client, Databases, Storage, Teams, Users } from 'node-appwrite';
+import {
+  checkClientKey,
+  CLIENT_KEY_HEADER,
+  normalizeEndpoint,
+  readPublicConfig,
+  required,
+  type EnvLike,
+  type ZarpaPublicConfig,
+} from './config.js';
 import { ZarpaConfigError, ZarpaError } from './errors.js';
+import { files as clientFiles } from './files.js';
+import { revokeSignedUrls, signedUrl } from './files-server.js';
 import { rooms as clientRooms } from './rooms.js';
 import { roomsServer } from './rooms-server.js';
 
 export { createGuestClient, guestHeaders } from './guest.js';
 export type { GuestDatabases, GuestStorage, ZarpaGuestClient } from './guest.js';
 export type { LiveRoom, RoomsServer, RoomsServerClientLike } from './rooms-server.js';
+export type { FilesServerClientLike, SignedUrl, SignedUrlOptions } from './files-server.js';
+
+/**
+ * `files.tokenUrl` (as in the browser entry) plus the key-only helpers:
+ * `files.signedUrl(client, …)` and `files.revokeSignedUrls(client, …)`.
+ */
+export const files = Object.freeze({ ...clientFiles, signedUrl, revokeSignedUrls });
 
 /**
  * `rooms.join` and `rooms.leaveAll` (as in the browser entry, for Node
@@ -57,12 +74,16 @@ class ServerConfig implements ZarpaServerConfig {
   readonly endpoint: string;
   readonly projectId: string;
   readonly databaseId: string;
+  // `declare`: no own property unless set, so configs without a key keep their exact shape.
+  declare readonly clientKey?: string;
   readonly #apiKey: string;
 
   constructor(pub: ZarpaPublicConfig, apiKey: string) {
     this.endpoint = pub.endpoint;
     this.projectId = pub.projectId;
     this.databaseId = pub.databaseId;
+    // Public by design; kept so server code can pass it on to session clients.
+    if (pub.clientKey !== undefined) this.clientKey = pub.clientKey;
     this.#apiKey = apiKey;
     Object.freeze(this);
   }
@@ -72,7 +93,9 @@ class ServerConfig implements ZarpaServerConfig {
   }
 
   toJSON(): ZarpaPublicConfig {
-    return { endpoint: this.endpoint, projectId: this.projectId, databaseId: this.databaseId };
+    const pub: ZarpaPublicConfig = { endpoint: this.endpoint, projectId: this.projectId, databaseId: this.databaseId };
+    if (this.clientKey !== undefined) pub.clientKey = this.clientKey;
+    return pub;
   }
 
   // util.inspect with `getters: true` would otherwise call the getter and print the key.
@@ -92,10 +115,22 @@ export function readServerConfig(env: EnvLike): ZarpaServerConfig {
       'NEXT_PUBLIC_ZARPA_API_KEY is set: Next.js sends every NEXT_PUBLIC_ variable to the browser. Remove it, use ZARPA_API_KEY, and rotate the key.',
     );
   }
-  return new ServerConfig(readPublicConfig(env), required(env, 'ZARPA_API_KEY'));
+  const apiKey = required(env, 'ZARPA_API_KEY');
+  if (apiKey.startsWith('zpk_')) {
+    throw new ZarpaConfigError(
+      'ZARPA_API_KEY holds a publishable key (zpk_…). Server code needs a secret key (zk_…) here; the publishable key goes in NEXT_PUBLIC_ZARPA_CLIENT_KEY.',
+    );
+  }
+  return new ServerConfig(readPublicConfig(env), apiKey);
 }
 
-/** node-appwrite client authenticated with the project key. Throws in a browser. */
+/**
+ * node-appwrite client authenticated with the project key. Throws in a
+ * browser. It does not send the publishable key: requests with a secret key
+ * never need one, and sending it would charge the app's per-key rate limit
+ * for backend work. Guest and user requests from a server use
+ * `createGuestClient`, `createSessionClient` or `userFromJwt`, which do.
+ */
 export function createServerClient(cfg: ZarpaServerConfig): ZarpaServerClient {
   if (typeof (globalThis as { window?: unknown }).window !== 'undefined') {
     throw new ZarpaConfigError('createServerClient must not run in a browser: it carries the project API key.');
@@ -117,6 +152,44 @@ export function createServerClient(cfg: ZarpaServerConfig): ZarpaServerClient {
   });
 }
 
+export interface ZarpaSessionClient {
+  client: Client;
+  account: Account;
+  databases: Databases;
+  storage: Storage;
+  teams: Teams;
+}
+
+/**
+ * node-appwrite client that acts as one signed-in user, for server-side
+ * rendering and route handlers: the user's session secret (the
+ * `a_session_<project>` cookie value) or a JWT, never a key. Sends the
+ * publishable key when the config has one, so it keeps working when the
+ * project turns `requireClientKey` on. Refuses a config with `apiKey`.
+ */
+export function createSessionClient(cfg: ZarpaPublicConfig, auth: { session: string } | { jwt: string }): ZarpaSessionClient {
+  if ('apiKey' in cfg) {
+    throw new ZarpaConfigError(
+      'createSessionClient got a config with apiKey; pass readPublicConfig(...) instead. A user request must not carry the project key.',
+    );
+  }
+  const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
+  const client = new Client().setEndpoint(endpoint).setProject(cfg.projectId);
+  const session = 'session' in auth ? auth.session : undefined;
+  const jwt = 'jwt' in auth ? auth.jwt : undefined;
+  if (typeof session === 'string' && session.length > 0) client.setSession(session);
+  else if (typeof jwt === 'string' && jwt.length > 0) client.setJWT(jwt);
+  else throw new ZarpaConfigError('createSessionClient needs { session } or { jwt } with a value.');
+  if (cfg.clientKey !== undefined) client.addHeader(CLIENT_KEY_HEADER, checkClientKey(cfg.clientKey, 'clientKey'));
+  return Object.freeze({
+    client,
+    account: new Account(client),
+    databases: new Databases(client),
+    storage: new Storage(client),
+    teams: new Teams(client),
+  });
+}
+
 const JWT_TIMEOUT_MS = 10_000;
 const JWT_MAX_LENGTH = 4096;
 // Three base64url segments; anything else cannot be a JWT the engine issued.
@@ -132,15 +205,17 @@ export async function userFromJwt(cfg: ZarpaPublicConfig, jwt: string): Promise<
   // Checked before fetch: Headers would reject odd characters with an error that echoes the value.
   if (typeof jwt !== 'string' || jwt.length > JWT_MAX_LENGTH || !JWT_RE.test(jwt)) return null;
   const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
-  // Only the project and the JWT: the server key must never ride along here,
-  // or the request would act as the project, not as the user.
+  // Only the project, the JWT and the publishable key: the server key must
+  // never ride along here, or the request would act as the project, not as the user.
+  const headers: Record<string, string> = {
+    accept: 'application/json',
+    'x-appwrite-project': cfg.projectId,
+    'x-appwrite-jwt': jwt,
+  };
+  if (cfg.clientKey !== undefined) headers[CLIENT_KEY_HEADER.toLowerCase()] = checkClientKey(cfg.clientKey, 'clientKey');
   const res = await fetch(`${endpoint}/account`, {
     method: 'GET',
-    headers: {
-      accept: 'application/json',
-      'x-appwrite-project': cfg.projectId,
-      'x-appwrite-jwt': jwt,
-    },
+    headers,
     signal: AbortSignal.timeout(JWT_TIMEOUT_MS),
   });
   if (res.status === 401) {

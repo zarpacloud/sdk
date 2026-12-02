@@ -158,6 +158,31 @@ describe('rooms: connection', () => {
     await expect(rooms.join({ config: { endpoint: 'http://192.0.2.5/v1', project: 'x' } }, 'r', { WebSocket: local.WS })).rejects.toBeInstanceOf(ZarpaConfigError);
   });
 
+  test('publishable_key_rides_the_handshake_and_a_secret_key_is_refused', async () => {
+    const f = fakeWs();
+    const zpk = `zpk_${'k'.repeat(40)}`;
+    // As createBrowserClient leaves it: the key in the client's headers (any letter case).
+    const c = { ...client(), headers: { 'x-zarpa-client-key': zpk } };
+    const p = rooms.join(c, 'lobby', { WebSocket: f.WS });
+    expect(f.all[0]!.url).toBe(`wss://api.zarpa.test/v1/zarpa/rooms/ws?project=${c.config.project}&key=${zpk}`);
+    f.all[0]!.open();
+    f.all[0]!.answerJoin('lobby', { self: member(A) });
+    await p;
+    // The key is kept for reconnects.
+    f.all[0]!.drop();
+    await vi.waitFor(() => expect(f.all.length).toBe(2), { timeout: 3_000 });
+    expect(f.all[1]!.url).toContain(`&key=${zpk}`);
+
+    // A secret key where the publishable one belongs: refused before any socket opens.
+    const g = fakeWs();
+    const bad = { ...client(), headers: { 'X-Zarpa-Client-Key': `zk_${'s'.repeat(48)}` } };
+    const err = await rooms.join(bad, 'lobby', { WebSocket: g.WS }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ZarpaConfigError);
+    expect(String((err as Error).message)).toMatch(/secret key/);
+    expect(String((err as Error).message)).not.toContain('sss');
+    expect(g.all).toEqual([]);
+  });
+
   test('the_global_websocket_fits_the_option_type', () => {
     // Compile-time check (tsc runs over test/): Node 22+, Bun and browsers pass their own WebSocket.
     const ctor: WebSocketCtor = WebSocket;
