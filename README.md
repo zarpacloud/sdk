@@ -182,7 +182,7 @@ try {
 | Call | What it does |
 | --- | --- |
 | `auth.oauthUrl(client, provider, { success, failure?, scopes?, state? })` | Returns `{ url, state }`. `url` is the engine's `/v1/account/tokens/oauth2/<provider>` start URL, the same one `account.createOAuth2Token` builds, plus `key=` when the client carries a publishable key. Without `state` a random one (32 bytes) is made; your own must be 16 to 256 printable ASCII characters. `success`/`failure` must not carry `userId`, `secret`, `state` or `error` (the engine adds them). |
-| `auth.completeOAuth(account, returned, { state })` | `returned` is the return page's URL, its `location.search` or its `URLSearchParams`. Refuses a return whose state is not the one kept (`ZarpaError`, type `oauth_state_mismatch`, no request), turns an engine refusal (`?error=`) into a `ZarpaError` with its `status` and `type` (`project_provider_disabled`, `user_oauth2_unauthorized`, …), then calls `account.createSession({ userId, secret })` and returns the session. Errors never contain the secret. |
+| `auth.completeOAuth(account, returned, { state })` | The kept `state` must be 16 to 256 printable ASCII characters. `returned` is the return page's URL, its `location.search` or its `URLSearchParams`. Refuses a return whose state is not the one kept (`ZarpaError`, type `oauth_state_mismatch`, no request), turns an engine refusal (`?error=`) into a `ZarpaError` with its `status` and `type` (`project_provider_disabled`, `user_oauth2_unauthorized`, …), then calls `account.createSession({ userId, secret })` and returns the session. Errors never contain the secret. |
 | `auth.checkOAuthState(expected, received)` | The comparison `completeOAuth` uses (length and content, not short-circuiting), for apps that exchange the secret themselves. |
 
 **From a server (SSR).** Start: generate the URL in a route handler, keep `state` in an `HttpOnly` cookie of your app (or the server session) and redirect to `url`. Finish: in the `success` route call `auth.completeOAuth(new Account(new Client().setEndpoint(…).setProject(…)), request.url, { state: cookieState })` with a `node-appwrite` client without a key; set the returned session's `secret` as your session cookie and use `createSessionClient` from then on.
@@ -256,14 +256,14 @@ const rules = access(createServerClient(readServerConfig(process.env))); // key 
 await rules.set({ databaseId: 'shop', collectionId: 'customers' }, {
   phone: { read: ['team:acme/support', access.updaters], write: ['team:acme/support'] },
   email: { read: [access.updaters], write: [access.updaters] }, // only whoever may update the row
-  notes: { read: [] },                                          // server keys only
+  notes: { read: [], write: [] },                               // server keys only
 });
 await rules.get({ databaseId: 'shop', collectionId: 'customers' }); // { phone: { read, write }, … }
 ```
 
 | Call | What it does |
 | --- | --- |
-| `access(client).set(target, { <attribute>: { read?, write? } })` | One `PUT /v1/zarpa/databases/<db>/collections/<c>/attributes/<key>/access` per attribute, in order. Each rule replaces that attribute's whole rule: a list left out becomes `null` (inherit, as in Appwrite); `[]` means server keys only. Not atomic: when one fails, the error names it and the ones already set. |
+| `access(client).set(target, { <attribute>: { read?, write? } })` | One `PUT /v1/zarpa/databases/<db>/collections/<c>/attributes/<key>/access` per attribute, in order. Each rule replaces that attribute's whole rule, so `read` and `write` are both required: `null` means inherit (as in Appwrite), `[]` server keys only. A missing list or an unknown field (`raed`) is refused before the first request, never turned into "inherit". Not atomic: when one fails, the error names it and the ones already set. |
 | `access(client).get(target)` | Every attribute's rule (`GET …/access`). |
 | `target` | `{ databaseId, collectionId }`, or `{ databaseId, tableId }` for the tablesDB routes. |
 | `access.updaters` / `access.deleters` | The per-row tokens `$update` / `$delete`: whoever may update / delete that row. They work in reads and writes, but never let a caller query the attribute. |

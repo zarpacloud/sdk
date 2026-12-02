@@ -16,13 +16,14 @@ export type AccessTarget = { databaseId: string; collectionId: string } | { data
 /**
  * One attribute's rule. Each list holds roles (`any`, `users`,
  * `team:acme/support`, `label:hr`, `user:<id>`, …) or the per-row tokens
- * `$update` / `$delete` (whoever may update / delete that row). `null` or
- * absent = inherit (the attribute behaves as in Appwrite); `[]` = server
- * keys only.
+ * `$update` / `$delete` (whoever may update / delete that row). `null` =
+ * inherit (the attribute behaves as in Appwrite); `[]` = server keys only.
+ * Both lists are required: the engine replaces the whole rule, so a list
+ * left out would silently become "inherit" and could open the attribute.
  */
 export interface ColumnRule {
-  read?: readonly string[] | null;
-  write?: readonly string[] | null;
+  read: readonly string[] | null;
+  write: readonly string[] | null;
 }
 
 /** A rule as the engine stores it: both lists explicit. */
@@ -37,8 +38,9 @@ export interface AccessApi {
   /**
    * Sets the rule of each attribute named in `rules`, one request each, in
    * order (`PUT .../attributes/<key>/access`). Each rule replaces that
-   * attribute's whole rule: a list left out becomes `null` (inherit).
-   * Attributes not named keep their rules. Not atomic: when one fails, the
+   * attribute's whole rule, so both `read` and `write` are required (`null`
+   * = inherit); a missing list or an unknown field is refused before the
+   * first request. Attributes not named keep their rules. Not atomic: when one fails, the
    * ones before it stay applied and the error names the one that failed.
    */
   set(target: AccessTarget, rules: Record<string, ColumnRule>): Promise<Record<string, StoredColumnRule>>;
@@ -54,7 +56,13 @@ const seg = (what: string, v: unknown): string => {
 };
 
 function list(attr: string, name: 'read' | 'write', v: unknown): string[] | null {
-  if (v === undefined || v === null) return null;
+  // Only an explicit null means inherit; a missing list is a mistake, never a reset.
+  if (v === null) return null;
+  if (v === undefined) {
+    throw new ZarpaConfigError(
+      `access.set: ${attr}.${name} is missing. Give both read and write: a list, [] (server keys only) or null (inherit). A rule replaces the whole rule.`,
+    );
+  }
   if (!Array.isArray(v) || v.length > MAX_ENTRIES || v.some((e) => typeof e !== 'string' || e.length === 0 || e.length > MAX_ENTRY)) {
     throw new ZarpaConfigError(`access.set: ${attr}.${name} must be null or a list of at most ${MAX_ENTRIES} roles.`);
   }
@@ -102,7 +110,14 @@ function accessApi(client: AccessClientLike | { client: AccessClientLike }): Acc
       // Checked before the first request, so a bad entry changes nothing.
       const bodies = Object.keys(rules).map((attr) => {
         const rule = rules[attr];
-        if (typeof rule !== 'object' || rule === null) throw new ZarpaConfigError(`access.set: ${attr} must be { read, write }.`);
+        if (typeof rule !== 'object' || rule === null || Array.isArray(rule)) {
+          throw new ZarpaConfigError(`access.set: ${attr} must be { read, write }.`);
+        }
+        // A misspelled key (`raed`) would otherwise leave its list missing.
+        const unknown = Object.keys(rule).filter((k) => k !== 'read' && k !== 'write');
+        if (unknown.length) {
+          throw new ZarpaConfigError(`access.set: ${attr} has unknown field(s) ${unknown.map((k) => `"${k}"`).join(', ')}; only read and write are allowed.`);
+        }
         return { attr, path: `${b.path}/${b.item}/${seg('attribute key', attr)}/access`, body: { read: list(attr, 'read', rule.read), write: list(attr, 'write', rule.write) } };
       });
       const out: Record<string, StoredColumnRule> = {};

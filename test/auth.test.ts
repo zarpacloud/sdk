@@ -1,5 +1,6 @@
 // K1: OAuth2 token-flow helpers (engine gap 1, `GET /v1/account/tokens/oauth2/<provider>`).
 import { Account, Client } from 'appwrite';
+import { inspect } from 'node:util';
 import { describe, expect, test, vi } from 'vitest';
 import { auth, createBrowserClient, ZarpaConfigError, ZarpaError } from '../src/index.js';
 
@@ -121,6 +122,28 @@ describe('auth.completeOAuth', () => {
       const err = await auth.completeOAuth({ createSession }, back(q), { state }).catch((e: unknown) => e);
       expect(err).toMatchObject({ type: 'oauth_return_invalid' });
       expect(String((err as Error).message)).not.toContain(SECRET);
+    }
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  test('a malformed return URL never puts the URL or the secret in the error', async () => {
+    const createSession = vi.fn();
+    const bad = `https://[x/auth/done?userId=u1&secret=${SECRET}&state=${state}`;
+    const err = await auth.completeOAuth({ createSession }, bad, { state }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ZarpaError);
+    expect(err).toMatchObject({ status: 400, type: 'oauth_return_invalid' });
+    expect(err).not.toHaveProperty('input');
+    expect((err as Error).cause).toBeUndefined();
+    expect(JSON.stringify(err)).not.toContain(SECRET);
+    expect(inspect(err)).not.toContain(SECRET);
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  test('the kept state has the same bounds as oauthUrl', async () => {
+    const createSession = vi.fn();
+    for (const kept of ['x', 'a'.repeat(15), 'has a space in it ok', 'y'.repeat(257)]) {
+      const ret = back({ userId: 'u1', secret: SECRET, state: kept });
+      await expect(auth.completeOAuth({ createSession }, ret, { state: kept })).rejects.toBeInstanceOf(ZarpaConfigError);
     }
     expect(createSession).not.toHaveBeenCalled();
   });

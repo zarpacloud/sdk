@@ -102,7 +102,7 @@ describe('access (column rules, server)', () => {
       const target = { databaseId: 'shop', collectionId: 'customers' };
       const set = await a.set(target, {
         phone: { read: ['team:acme/support', access.updaters], write: ['team:acme/support'] },
-        email: { read: [access.updaters] },
+        email: { read: [access.updaters], write: null },
         notes: { read: null, write: null },
       });
       expect(set).toEqual({
@@ -112,7 +112,7 @@ describe('access (column rules, server)', () => {
       });
       await expect(a.get(target)).resolves.toMatchObject({ phone: { read: ['$update'], write: null } });
       // tablesDB alias.
-      await a.set({ databaseId: 'shop', tableId: 'customers' }, { phone: { read: [] } });
+      await a.set({ databaseId: 'shop', tableId: 'customers' }, { phone: { read: [], write: [] } });
       await expect(a.get({ databaseId: 'shop', tableId: 'customers' })).resolves.toHaveProperty('phone');
 
       expect(e.seen.map((s) => `${s.method} ${s.url}`)).toEqual([
@@ -123,9 +123,9 @@ describe('access (column rules, server)', () => {
         'PUT /v1/zarpa/tablesdb/shop/tables/customers/columns/phone/access',
         'GET /v1/zarpa/tablesdb/shop/tables/customers/access',
       ]);
-      // A rule replaces the attribute's whole rule: a list left out is sent as null (inherit).
+      // Both lists are sent as given; null (inherit) only when written out.
       expect(JSON.parse(e.seen[1]!.body)).toEqual({ read: ['$update'], write: null });
-      expect(JSON.parse(e.seen[4]!.body)).toEqual({ read: [], write: null });
+      expect(JSON.parse(e.seen[4]!.body)).toEqual({ read: [], write: [] });
       for (const s of e.seen) {
         expect(s.headers['x-appwrite-key']).toBe('zk_secret');
         expect(s.headers['x-appwrite-project']).toBe('p1');
@@ -139,17 +139,44 @@ describe('access (column rules, server)', () => {
     const e = await engine();
     try {
       const a = access(createServerClient(cfg(e.endpoint)).client);
-      const err = await a.set({ databaseId: 'shop', collectionId: 'bad' }, { phone: { read: ['nope'] } }).catch((x: unknown) => x);
+      const err = await a.set({ databaseId: 'shop', collectionId: 'bad' }, { phone: { read: ['nope'], write: null } }).catch((x: unknown) => x);
       expect(err).toMatchObject({ status: 400, type: 'general_argument_invalid' });
       expect((err as Error).message).toContain('"phone"');
       const before = e.seen.length;
-      await expect(a.set({ databaseId: 'shop', collectionId: 'c' }, { ok: { read: ['any'] }, bad: { read: 'any' as never } })).rejects.toThrow(/bad.read/);
-      await expect(a.set({ databaseId: 'shop', collectionId: 'c' }, { x: { read: Array(101).fill('any') } })).rejects.toThrow(/at most 100/);
+      await expect(a.set({ databaseId: 'shop', collectionId: 'c' }, { ok: { read: ['any'], write: null }, bad: { read: 'any' as never, write: null } })).rejects.toThrow(/bad.read/);
+      await expect(a.set({ databaseId: 'shop', collectionId: 'c' }, { x: { read: Array(101).fill('any'), write: null } })).rejects.toThrow(/at most 100/);
       await expect(a.set({ databaseId: '', collectionId: 'c' }, {})).rejects.toThrow(/databaseId/);
       expect(e.seen.length).toBe(before);
       // Keys are path segments.
-      await a.set({ databaseId: 'shop', collectionId: 'c' }, { '../../x': { read: ['any'] } });
+      await a.set({ databaseId: 'shop', collectionId: 'c' }, { '../../x': { read: ['any'], write: null } });
       expect(e.seen.at(-1)!.url).toBe('/v1/zarpa/databases/shop/collections/c/attributes/..%2F..%2Fx/access');
+    } finally {
+      await e.close();
+    }
+  });
+
+  test('partial_or_misspelled_rule_refused_without_request', async () => {
+    const e = await engine();
+    try {
+      const a = access(createServerClient(cfg(e.endpoint)));
+      const t = { databaseId: 'shop', collectionId: 'customers' };
+      // The review's scenario: tightening write must not reset read to inherit (public).
+      const partial = await a.set(t, { email: { write: [] } } as never).catch((x: unknown) => x);
+      expect(partial).toBeInstanceOf(ZarpaConfigError);
+      expect((partial as Error).message).toMatch(/email\.read is missing/);
+      for (const rule of [{ read: ['$update'] }, {}, { read: undefined, write: [] }, { read: [], write: undefined }]) {
+        await expect(a.set(t, { email: rule } as never)).rejects.toThrow(/is missing/);
+      }
+      // A misspelled field never turns into "inherit".
+      await expect(a.set(t, { email: { raed: ['$update'], write: [] } } as never)).rejects.toThrow(/unknown field\(s\) "raed"/);
+      await expect(a.set(t, { email: { read: [], write: [], extra: 1 } } as never)).rejects.toThrow(/"extra"/);
+      await expect(a.set(t, { email: [] } as never)).rejects.toThrow(/must be \{ read, write \}/);
+      // A bad rule anywhere in the call stops the whole call before the first request.
+      await expect(a.set(t, { phone: { read: [], write: [] }, email: { write: [] } } as never)).rejects.toThrow(/email\.read/);
+      expect(e.seen).toEqual([]);
+      // Inherit is still possible, written out.
+      await a.set(t, { email: { read: null, write: null } });
+      expect(JSON.parse(e.seen[0]!.body)).toEqual({ read: null, write: null });
     } finally {
       await e.close();
     }

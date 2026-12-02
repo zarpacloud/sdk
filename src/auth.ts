@@ -135,7 +135,14 @@ function paramsOf(input: string | URL | URLSearchParams): URLSearchParams {
   if (input instanceof URL) return input.searchParams;
   const s = String(input);
   // A full URL, or just its query (`location.search`).
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return new URL(s).searchParams;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) {
+    try {
+      return new URL(s).searchParams;
+    } catch {
+      // Node's TypeError keeps the whole string (secret included) in `input`: never rethrow it.
+      throw new ZarpaError('Sign-in failed: the return URL is not a valid URL.', { status: 400, type: 'oauth_return_invalid' });
+    }
+  }
   return new URLSearchParams(s.startsWith('?') ? s.slice(1) : s);
 }
 
@@ -173,6 +180,10 @@ export async function completeOAuth<S = unknown>(
 ): Promise<S> {
   if (!opts || typeof opts.state !== 'string' || opts.state.length === 0) {
     throw new ZarpaConfigError('completeOAuth: pass { state }, the value oauthUrl returned when this sign-in started.');
+  }
+  // Same bounds as oauthUrl: a short kept state could be guessed.
+  if (!STATE_RE.test(opts.state)) {
+    throw new ZarpaConfigError('completeOAuth: the kept state must be 16 to 256 printable ASCII characters without spaces (use the one oauthUrl returned).');
   }
   const params = paramsOf(returned);
   if (!checkOAuthState(opts.state, params.get('state'))) {
