@@ -11,6 +11,8 @@ export { applyClientKey } from './client-key.js';
 export type { HeadersClientLike } from './client-key.js';
 export { auth } from './auth.js';
 export type { AccountLike, CompleteOAuthOptions, OAuthClientLike, OAuthProvider, OAuthStart, OAuthUrlOptions } from './auth.js';
+export { perm } from './perm.js';
+export type { OrgAccess, OrgPermissionOptions } from './perm.js';
 export { files } from './files.js';
 export type {
   FileLinkMode,

@@ -20,6 +20,8 @@ export { createGuestClient, guestHeaders } from './guest.js';
 export type { GuestDatabases, GuestStorage, ZarpaGuestClient } from './guest.js';
 export type { LiveRoom, RoomsServer, RoomsServerClientLike } from './rooms-server.js';
 export type { FilesServerClientLike, SignedUrl, SignedUrlOptions } from './files-server.js';
+export { access } from './access-server.js';
+export type { AccessApi, AccessClientLike, AccessTarget, ColumnRule, StoredColumnRule } from './access-server.js';
 
 /**
  * `files.tokenUrl` (as in the browser entry) plus the key-only helpers:

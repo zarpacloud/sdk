@@ -9,6 +9,7 @@ It adds these things and wraps nothing else:
 - typed collections with safe paging (`listAll`, `listUpTo`);
 - sign-in with Google, GitHub or Microsoft through the cookie-less OAuth2 token flow (`auth`);
 - file links: file-token links and stateless signed URLs (`files`);
+- organization and permission presets (`perm`) and column rules (`access`, server only);
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
 - `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
 
@@ -217,6 +218,57 @@ const src = links.tokenUrl(cfg, { bucketId: 'invoices', fileId, token: token.sec
 ```
 
 `files.tokenUrl(clientOrConfig, { bucketId, fileId, token, mode?, width?, height?, gravity?, quality?, output? })` builds `<endpoint>/storage/buckets/<b>/files/<f>/<mode>?project=…&token=…` without a request. `files.signedUrl` and `files.revokeSignedUrls` are exported only from `@zarpa/sdk/server`. When the engine runs without a public endpoint it answers a path; `signedUrl` resolves it on the endpoint's origin.
+
+## Organizations and permissions
+
+An organization is a team. Groups inside it are roles of that team (`team:acme/sales`) or child teams. Tenant data is a collection with `documentSecurity` on whose documents carry the team's permissions, and whose collection permissions do **not** include `read("users")` (that would let every signed-in user read every tenant). `perm` builds those strings; they are byte for byte what `Permission.read(Role.team(...))` produces.
+
+```ts
+import { perm } from '@zarpa/sdk';
+
+perm.org('acme');
+// ['read("team:acme")', 'update("team:acme/owner")', 'delete("team:acme/owner")']
+perm.org('acme', { read: ['sales', 'support'], write: 'admin' });
+// ['read("team:acme/sales")', 'read("team:acme/support")', 'update("team:acme/admin")', 'delete("team:acme/admin")']
+perm.owner(userId);   // read, update and delete for user:<id>
+perm.publicRead();    // ['read("any")']: only for data meant to be public
+
+await deals.create(data, { permissions: perm.merge(perm.org('acme', { write: 'sales' }), perm.owner(userId)) });
+```
+
+| Call | Returns |
+| --- | --- |
+| `perm.org(teamId, { read?, write? })` | `read` (default `true`) and `write` (default `'owner'`) take `true` (every member: `team:<id>`), a role name or a list of them (`team:<id>/<role>`), or `false`. `write` grants `update` and `delete`. |
+| `perm.owner(userId)` | `read`, `update`, `delete` for `user:<id>` |
+| `perm.publicRead()` | `read("any")` |
+| `perm.merge(...lists)` | One list, in order, without repeats |
+
+Ids and role names are checked against the engine's rules (an id: letters, digits, `.`, `-`, `_`, up to 36; a team role: up to 32), so nothing can be injected into a permission string. Membership of a child team gives the plain parent role (`team:acme`), never a parent sub-role: share organization-wide documents with a role such as `team:acme/staff` when sub-team members should not read them automatically.
+
+### Column rules (server)
+
+A column rule decides who may read or write one attribute of the rows a role already reaches. A caller without a matching entry does not get the attribute (it is omitted, never `null`), cannot filter, sort or search on it (the error is the unknown-attribute one), and gets `401` when it writes it. Keys bypass every rule.
+
+```ts
+import { access, createServerClient, readServerConfig } from '@zarpa/sdk/server';
+
+const rules = access(createServerClient(readServerConfig(process.env))); // key with attributes.read / attributes.write
+await rules.set({ databaseId: 'shop', collectionId: 'customers' }, {
+  phone: { read: ['team:acme/support', access.updaters], write: ['team:acme/support'] },
+  email: { read: [access.updaters], write: [access.updaters] }, // only whoever may update the row
+  notes: { read: [] },                                          // server keys only
+});
+await rules.get({ databaseId: 'shop', collectionId: 'customers' }); // { phone: { read, write }, … }
+```
+
+| Call | What it does |
+| --- | --- |
+| `access(client).set(target, { <attribute>: { read?, write? } })` | One `PUT /v1/zarpa/databases/<db>/collections/<c>/attributes/<key>/access` per attribute, in order. Each rule replaces that attribute's whole rule: a list left out becomes `null` (inherit, as in Appwrite); `[]` means server keys only. Not atomic: when one fails, the error names it and the ones already set. |
+| `access(client).get(target)` | Every attribute's rule (`GET …/access`). |
+| `target` | `{ databaseId, collectionId }`, or `{ databaseId, tableId }` for the tablesDB routes. |
+| `access.updaters` / `access.deleters` | The per-row tokens `$update` / `$delete`: whoever may update / delete that row. They work in reads and writes, but never let a caller query the attribute. |
+
+Entries are roles (`any`, `users`, `user:<id>`, `team:<id>[/<role>]`, `member:<id>`, `label:<name>`) or the two tokens; the engine refuses anything else with `400`. `access` is exported only from `@zarpa/sdk/server`. A rule change reaches other replicas within 5 seconds.
 
 ## Rooms
 
