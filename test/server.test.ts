@@ -11,7 +11,7 @@ const full = {
   NEXT_PUBLIC_ZARPA_ENDPOINT: 'https://api.zarpa.run/v1',
   NEXT_PUBLIC_ZARPA_PROJECT: 'p1',
   NEXT_PUBLIC_ZARPA_DATABASE: 'main',
-  ZARPA_API_KEY: 'zk_secret',
+  SERVER_API_KEY: 'zk_secret',
 };
 const cfg = readServerConfig(full);
 const pub: ZarpaPublicConfig = { endpoint: 'https://api.zarpa.run/v1', projectId: 'p1', databaseId: 'main' };
@@ -30,10 +30,28 @@ describe('readServerConfig', () => {
   test('refuses a public api key even when empty', () =>
     expect(() => readServerConfig({ ...full, NEXT_PUBLIC_ZARPA_API_KEY: '' })).toThrow(ZarpaConfigError));
 
-  test('requires ZARPA_API_KEY', () => {
-    expect(() => readServerConfig({ ...full, ZARPA_API_KEY: undefined })).toThrow('ZARPA_API_KEY');
-    expect(() => readServerConfig({ ...full, ZARPA_API_KEY: ' ' })).toThrow('ZARPA_API_KEY');
+  test('requires SERVER_API_KEY', () => {
+    expect(() => readServerConfig({ ...full, SERVER_API_KEY: undefined })).toThrow('SERVER_API_KEY');
+    expect(() => readServerConfig({ ...full, SERVER_API_KEY: ' ' })).toThrow('SERVER_API_KEY');
   });
+
+  test('reads the deprecated ZARPA_API_KEY when SERVER_API_KEY is absent or blank', () => {
+    const { SERVER_API_KEY: _, ...legacy } = full;
+    expect(readServerConfig({ ...legacy, ZARPA_API_KEY: 'zk_old' }).apiKey).toBe('zk_old');
+    expect(readServerConfig({ ...legacy, SERVER_API_KEY: ' ', ZARPA_API_KEY: 'zk_old' }).apiKey).toBe('zk_old');
+  });
+
+  test('SERVER_API_KEY wins over ZARPA_API_KEY', () =>
+    expect(readServerConfig({ ...full, ZARPA_API_KEY: 'zk_old' }).apiKey).toBe('zk_secret'));
+
+  test('names the variable that holds a publishable key', () => {
+    expect(() => readServerConfig({ ...full, SERVER_API_KEY: 'zpk_x' })).toThrow(/SERVER_API_KEY holds a publishable key/);
+    const { SERVER_API_KEY: _, ...legacy } = full;
+    expect(() => readServerConfig({ ...legacy, ZARPA_API_KEY: 'zpk_x' })).toThrow(/ZARPA_API_KEY holds a publishable key/);
+  });
+
+  test('refuses NEXT_PUBLIC_SERVER_API_KEY', () =>
+    expect(() => readServerConfig({ ...full, NEXT_PUBLIC_SERVER_API_KEY: 'zk_x' })).toThrow('NEXT_PUBLIC_SERVER_API_KEY'));
 
   test('never echoes the key in errors', () => {
     expect(() => readServerConfig({ ...full, NEXT_PUBLIC_ZARPA_API_KEY: 'zk_leaky' })).toThrow(

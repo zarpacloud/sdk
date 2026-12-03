@@ -92,7 +92,7 @@ async function engine() {
 }
 
 const cfg = (endpoint: string) =>
-  readServerConfig({ NEXT_PUBLIC_ZARPA_ENDPOINT: endpoint, NEXT_PUBLIC_ZARPA_PROJECT: 'p1', NEXT_PUBLIC_ZARPA_DATABASE: 'main', ZARPA_API_KEY: 'zk_secret' });
+  readServerConfig({ NEXT_PUBLIC_ZARPA_ENDPOINT: endpoint, NEXT_PUBLIC_ZARPA_PROJECT: 'p1', NEXT_PUBLIC_ZARPA_DATABASE: 'main', SERVER_API_KEY: 'zk_secret' });
 
 describe('access (column rules, server)', () => {
   test('access_helper_calls_zarpa_route', async () => {

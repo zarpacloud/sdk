@@ -106,21 +106,38 @@ class ServerConfig implements ZarpaServerConfig {
   }
 }
 
+/** The server key's variable. */
+const SERVER_KEY_ENV = 'SERVER_API_KEY';
 /**
- * Public config plus `ZARPA_API_KEY`. Refuses `NEXT_PUBLIC_ZARPA_API_KEY`, which
- * Next.js would ship to browsers. Never pass the result to client components;
- * copying or serializing it keeps only the public fields.
+ * Its earlier name, still read when SERVER_API_KEY is not set. Deprecated:
+ * the engine reserves the ZARPA_ prefix, so a deployed site cannot hold it.
+ */
+const LEGACY_SERVER_KEY_ENV = 'ZARPA_API_KEY';
+/** Names Next.js would ship to every browser. */
+const PUBLIC_KEY_ENVS = ['NEXT_PUBLIC_SERVER_API_KEY', 'NEXT_PUBLIC_ZARPA_API_KEY'];
+
+/**
+ * Public config plus the server key: `SERVER_API_KEY`, else the deprecated
+ * `ZARPA_API_KEY`. Refuses `NEXT_PUBLIC_SERVER_API_KEY` and
+ * `NEXT_PUBLIC_ZARPA_API_KEY`, which Next.js would ship to browsers. Never
+ * pass the result to client components; copying or serializing it keeps only
+ * the public fields.
  */
 export function readServerConfig(env: EnvLike): ZarpaServerConfig {
-  if (env.NEXT_PUBLIC_ZARPA_API_KEY !== undefined) {
+  const leaked = PUBLIC_KEY_ENVS.find((name) => env[name] !== undefined);
+  if (leaked !== undefined) {
     throw new ZarpaConfigError(
-      'NEXT_PUBLIC_ZARPA_API_KEY is set: Next.js sends every NEXT_PUBLIC_ variable to the browser. Remove it, use ZARPA_API_KEY, and rotate the key.',
+      `${leaked} is set: Next.js sends every NEXT_PUBLIC_ variable to the browser. Remove it, use ${SERVER_KEY_ENV}, and rotate the key.`,
     );
   }
-  const apiKey = required(env, 'ZARPA_API_KEY');
+  // The legacy name counts only when the new one is absent or blank, so a
+  // missing key is always reported as SERVER_API_KEY.
+  const legacy = !env[SERVER_KEY_ENV]?.trim() && Boolean(env[LEGACY_SERVER_KEY_ENV]?.trim());
+  const name = legacy ? LEGACY_SERVER_KEY_ENV : SERVER_KEY_ENV;
+  const apiKey = required(env, name);
   if (apiKey.startsWith('zpk_')) {
     throw new ZarpaConfigError(
-      'ZARPA_API_KEY holds a publishable key (zpk_…). Server code needs a secret key (zk_…) here; the publishable key goes in NEXT_PUBLIC_ZARPA_CLIENT_KEY.',
+      `${name} holds a publishable key (zpk_…). Server code needs a secret key (zk_…) here; the publishable key goes in NEXT_PUBLIC_ZARPA_CLIENT_KEY.`,
     );
   }
   return new ServerConfig(readPublicConfig(env), apiKey);

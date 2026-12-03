@@ -37,9 +37,11 @@ npm install node-appwrite@32.1.0   # only if you use "@zarpa/sdk/server"
 | `NEXT_PUBLIC_ZARPA_PROJECT` | browser + server | `zarpa init` |
 | `NEXT_PUBLIC_ZARPA_DATABASE` | browser + server | `zarpa init` |
 | `NEXT_PUBLIC_ZARPA_CLIENT_KEY` | browser + server (optional) | `zarpa init` (a publishable key, `zpk_…`) |
-| `ZARPA_API_KEY` | server only | `zarpa init` (a secret key, `zk_…`) |
+| `SERVER_API_KEY` | server only | `zarpa init` (a secret key, `zk_…`) |
 
 The endpoint must use `https`. Plain `http` is accepted only for `localhost`, `127.0.0.0/8` and `::1`. It is the API root: `https://host/v1`, or `https://host/<prefix>/v1` for an engine served under a path prefix. A bare host gets `/v1` added; any other path is refused.
+
+`readServerConfig` still reads the server key's earlier name, `ZARPA_API_KEY`, when `SERVER_API_KEY` is not set. Rename it in `.env.local`: the engine reserves the `ZARPA_` prefix, so a deployed site cannot hold a variable with that name.
 
 ## Publishable key
 
@@ -58,7 +60,7 @@ When `NEXT_PUBLIC_ZARPA_CLIENT_KEY` is set, `readPublicConfig` returns it as `cl
 
 Once the project turns `requireClientKey` on, a guest or user request without a valid publishable key gets `401 general_client_key_required`. That includes server-side rendering: an SSR page that reads as a visitor or as the signed-in user must use the guest client, `createSessionClient` or `applyClientKey`. File `view`/`download`/`preview` reads, OAuth2 callbacks and secret-key requests are exempt.
 
-Secret keys are refused wherever the SDK expects a publishable one, with a message that says to rotate the key and never with the value: `readPublicConfig` (a `zk_`, `zfx_` or `zat_` value in `NEXT_PUBLIC_ZARPA_CLIENT_KEY`), `createBrowserClient`, `createGuestClient`, `createSessionClient`, `applyClientKey`, `rooms.join` and `auth.oauthUrl` (a secret in the client's `X-Zarpa-Client-Key` header). The reverse mistake is refused too: `readServerConfig` refuses a `zpk_` value in `ZARPA_API_KEY`.
+Secret keys are refused wherever the SDK expects a publishable one, with a message that says to rotate the key and never with the value: `readPublicConfig` (a `zk_`, `zfx_` or `zat_` value in `NEXT_PUBLIC_ZARPA_CLIENT_KEY`), `createBrowserClient`, `createGuestClient`, `createSessionClient`, `applyClientKey`, `rooms.join` and `auth.oauthUrl` (a secret in the client's `X-Zarpa-Client-Key` header). The reverse mistake is refused too: `readServerConfig` refuses a `zpk_` value in `SERVER_API_KEY`.
 
 **Not covered:** the Appwrite web SDK's own realtime (`client.subscribe`) builds its WebSocket URL itself and cannot carry `key=`. With `requireClientKey` on, its handshake is refused; rooms (`rooms.join`) are not affected.
 
@@ -116,7 +118,7 @@ The API key never reaches the browser:
 
 - `"@zarpa/sdk"` (the browser entry) cannot import any server code; a test walks its import graph.
 - Bundlers that build for the browser resolve `"@zarpa/sdk/server"` to a guard module that imports `server-only` and then throws, so server code never lands in a client bundle. Next.js's webpack build reports that import from client code as an error. With Turbopack and other bundlers, the guard throws when the client chunk loads.
-- `readServerConfig` refuses to run when `NEXT_PUBLIC_ZARPA_API_KEY` is set, because Next.js would ship it to every visitor.
+- `readServerConfig` refuses to run when `NEXT_PUBLIC_SERVER_API_KEY` or `NEXT_PUBLIC_ZARPA_API_KEY` is set, because Next.js would ship it to every visitor.
 - `createServerClient` throws when `window` exists.
 - `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result). It has no raw client: only `databases.getDocument`/`listDocuments` (writes reject without a request; `collection()` works for reads) and `storage.getFile`/`getFileView`/`getFileDownload`/`fileViewUrl`/`fileDownloadUrl`. Every request is built at send time from an allowlist of four headers (`accept`, `x-appwrite-project`, `x-appwrite-response-format` and the publishable key's `x-zarpa-client-key`, which is not a credential), so no key, JWT, session, impersonation, cookie, `X-Fallback-Cookies` or `Authorization` header can ever be sent. Its endpoint and project are fixed when it is created, redirects are never followed, and the returned objects are frozen. A cached guest client therefore cannot become authenticated.
 - `createSessionClient` refuses a config with `apiKey`: a user request must never carry the key. Its result is frozen.

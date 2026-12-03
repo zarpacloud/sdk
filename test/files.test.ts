@@ -72,7 +72,7 @@ async function engine(answerUrl: string) {
 }
 
 const serverCfg = (endpoint: string) =>
-  server.readServerConfig({ NEXT_PUBLIC_ZARPA_ENDPOINT: endpoint, NEXT_PUBLIC_ZARPA_PROJECT: 'p1', NEXT_PUBLIC_ZARPA_DATABASE: 'main', ZARPA_API_KEY: 'zk_secret' });
+  server.readServerConfig({ NEXT_PUBLIC_ZARPA_ENDPOINT: endpoint, NEXT_PUBLIC_ZARPA_PROJECT: 'p1', NEXT_PUBLIC_ZARPA_DATABASE: 'main', SERVER_API_KEY: 'zk_secret' });
 
 describe('files.signedUrl (server)', () => {
   test('signs through the zarpa route with the key and returns an absolute link', async () => {

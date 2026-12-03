@@ -77,9 +77,9 @@ describe('publishable key in the config', () => {
     expect(() => applyClientKey(new NodeClient(), ZK)).toThrow(/secret key/);
   });
 
-  test('the server config refuses a publishable key as ZARPA_API_KEY and keeps the public one', () => {
-    expect(() => readServerConfig(env({ ZARPA_API_KEY: ZPK }))).toThrow(/publishable key/);
-    const cfg = readServerConfig(env({ ZARPA_API_KEY: ZK, NEXT_PUBLIC_ZARPA_CLIENT_KEY: ZPK }));
+  test('the server config refuses a publishable key as SERVER_API_KEY and keeps the public one', () => {
+    expect(() => readServerConfig(env({ SERVER_API_KEY: ZPK }))).toThrow(/publishable key/);
+    const cfg = readServerConfig(env({ SERVER_API_KEY: ZK, NEXT_PUBLIC_ZARPA_CLIENT_KEY: ZPK }));
     expect(cfg.clientKey).toBe(ZPK);
     expect(JSON.parse(JSON.stringify(cfg))).toEqual({ endpoint: 'https://api.zarpa.test/v1', projectId: 'p1', databaseId: 'main', clientKey: ZPK });
     expect({ ...cfg }).not.toHaveProperty('apiKey');
@@ -101,7 +101,7 @@ describe('server-side guest and user requests send the publishable key (requireC
         NEXT_PUBLIC_ZARPA_PROJECT: 'p1',
         NEXT_PUBLIC_ZARPA_DATABASE: 'main',
         NEXT_PUBLIC_ZARPA_CLIENT_KEY: ZPK,
-        ZARPA_API_KEY: ZK,
+        SERVER_API_KEY: ZK,
       });
       await createServerClient(keyed).users.list();
 
@@ -121,7 +121,7 @@ describe('server-side guest and user requests send the publishable key (requireC
   });
 
   test('createSessionClient refuses a key config and an empty credential', () => {
-    const keyed = readServerConfig(env({ ZARPA_API_KEY: ZK }));
+    const keyed = readServerConfig(env({ SERVER_API_KEY: ZK }));
     expect(() => createSessionClient(keyed, { session: 's' })).toThrow(/apiKey/);
     const pub = readPublicConfig(env());
     expect(() => createSessionClient(pub, { session: '' })).toThrow(/session/);

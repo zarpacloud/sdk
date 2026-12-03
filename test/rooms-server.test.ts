@@ -45,7 +45,7 @@ async function engine(): Promise<{ endpoint: string; seen: Seen[]; close: () => 
 }
 
 const cfg = (endpoint: string) =>
-  readServerConfig({ NEXT_PUBLIC_ZARPA_ENDPOINT: endpoint, NEXT_PUBLIC_ZARPA_PROJECT: 'p1', NEXT_PUBLIC_ZARPA_DATABASE: 'main', ZARPA_API_KEY: 'zk_secret' });
+  readServerConfig({ NEXT_PUBLIC_ZARPA_ENDPOINT: endpoint, NEXT_PUBLIC_ZARPA_PROJECT: 'p1', NEXT_PUBLIC_ZARPA_DATABASE: 'main', SERVER_API_KEY: 'zk_secret' });
 
 describe('rooms.server', () => {
   test('server_helpers_call_the_engine_routes_with_the_key', async () => {
