@@ -11,6 +11,7 @@ It adds these things and wraps nothing else:
 - file links: file-token links and stateless signed URLs (`files`);
 - organization and permission presets (`perm`) and column rules (`access`, server only);
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
+- video player links, an embed snippet and a JWT keeper for private playback (`videos`);
 - `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
 
 ## Install
@@ -360,6 +361,37 @@ await referee.close('ttt-42');                                  // every member 
 A rule with `stateWriters: "server"` lets only these helpers write state; members still `send`. `rooms.server` is exported only from `@zarpa/sdk/server`. The engine serves rooms on one replica; elsewhere these routes answer 503.
 
 Breaking change from the old stub: `on('presence')` now receives `RoomMember[]` (and the change), not member id strings.
+
+## Videos
+
+Videos are the Appwrite videos API (`appwrite` / `node-appwrite`); the SDK adds three helpers for playing them, all browser-safe.
+
+```ts
+import { videos } from '@zarpa/sdk';
+
+// The hosted player. playerHost is your deployment's player host: the engine does not announce it.
+const url = videos.playerUrl(client, videoId, { playerHost: 'player.zarpa.app', start: '1m30s', muted: true, autoplay: true, color: 'ff6600' });
+// https://player.zarpa.app/player/<videoId>?project=<project>&start=1m30s&autoplay=1&muted=1&color=ff6600
+
+// A private video: the JWT goes only in the fragment (#jwt=…), never in the query string.
+const { jwt } = await account.createJWT();
+const privateUrl = videos.playerUrl(client, videoId, { playerHost: 'player.zarpa.app', jwt });
+
+// An <iframe> for a page (title escaped, lazy, no referrer).
+const html = videos.embedHtml(client, videoId, { playerHost: 'player.zarpa.app', title: 'Launch demo', width: 640, height: 360 });
+
+// Your own player (hls.js, Shaka, or anything with setHeader): a fresh JWT on every request.
+const hls = new Hls();
+const keeper = videos.attachJwt(hls, account); // new JWT every 10 minutes; a JWT lives 15
+await keeper.ready;
+hls.loadSource(masterUrl);
+// later
+keeper.dispose();
+```
+
+- `playerUrl` options: `start` (seconds, `90`, `1m30s` or `1:02:03`), `autoplay`, `muted`, `loop`, `controls` (on by default), `color` (3 or 6 hex digits), `jwt`. Anything else in those fields is refused with `ZarpaConfigError`. Browsers autoplay only muted videos.
+- A JWT in a link or an embed lets whoever holds it play as that user until it expires. `embedHtml` with a `jwt` puts it in the page's HTML: everyone who sees the page gets it. Embed public videos that way; for a private video, build the URL in the viewer's own browser with their own JWT.
+- `attachJwt(player, account, { refreshMs?, onError? })` sends `X-Appwrite-JWT` through hls.js `config.xhrSetup` (chained after yours), a Shaka request filter, or `player.setHeader`. `refreshMs` goes from 10 000 to 840 000 (default 600 000). A failed refresh keeps the previous JWT, calls `onError` and tries again at the next tick. `dispose()` stops refreshing and removes the hook. Attach before loading the source.
 
 ## Coming later
 

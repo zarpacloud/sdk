@@ -46,6 +46,22 @@ export type {
 } from './rooms.js';
 export { search } from './search.js';
 export type { SearchHit, SearchRequest } from './search.js';
+export { videos, JWT_HEADER } from './videos.js';
+export type {
+  AttachJwtOptions,
+  EmbedHtmlOptions,
+  HeaderPlayerLike,
+  HlsLike,
+  JwtAccountLike,
+  JwtAttachment,
+  JwtPlayerLike,
+  PlayerUrlOptions,
+  ShakaLike,
+  ShakaNetworkingEngineLike,
+  ShakaRequestFilter,
+  VideoTargetLike,
+  XhrLike,
+} from './videos.js';
 
 export interface ZarpaBrowserClient {
   client: Client;
