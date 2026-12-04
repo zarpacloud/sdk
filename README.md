@@ -417,7 +417,7 @@ keeper.dispose();
 
 This stub has its final types, but for now every call rejects with `ZarpaUnavailableError`. Its `feature` field is `'search'`.
 
-- `search<T>(client, { databaseId, collectionId, query, limit?, filters? })` returns `{ document, score }[]`. It arrives with the engine's search (E4).
+- `search<T>(client, { databaseId, collectionId, query, limit?, filters? })` returns `{ document, score }[]`. It arrives with the engine's full-text search.
 
 ## Development
 
@@ -429,7 +429,7 @@ npm pack           # builds, then verifies the export map (scripts/verify-export
 npm run pack-smoke # packs, installs the tarball in a temp dir, type-checks Next.js- and Vite-style fixtures, imports both entries
 ```
 
-`test/live.test.ts` runs against a real engine when `ZARPA_LIVE_ENDPOINT`, `ZARPA_LIVE_PROJECT`, `ZARPA_LIVE_DATABASE` and `ZARPA_LIVE_API_KEY` are set. `ZARPA_LIVE_COLLECTION`, `ZARPA_LIVE_DEMO_EMAIL`/`ZARPA_LIVE_DEMO_PASSWORD` and `ZARPA_LIVE_ROOM_RULE` (a room id; the test creates a guest rule for it with the key and deletes it after) turn on the optional cases. The gaps-plan helpers have their own switches: `ZARPA_LIVE_CLIENT_KEY` (a publishable key; add `ZARPA_LIVE_REQUIRE_CLIENT_KEY=1` when the project has `requireClientKey` on), `ZARPA_LIVE_OAUTH_SUCCESS` (a URL on one of the project's platforms), `ZARPA_LIVE_FILES=1` and `ZARPA_LIVE_ACCESS=1` (each creates a bucket or a database and deletes it after).
+`test/live.test.ts` runs against a real engine when `ZARPA_LIVE_ENDPOINT`, `ZARPA_LIVE_PROJECT`, `ZARPA_LIVE_DATABASE` and `ZARPA_LIVE_API_KEY` are set. `ZARPA_LIVE_COLLECTION`, `ZARPA_LIVE_DEMO_EMAIL`/`ZARPA_LIVE_DEMO_PASSWORD` and `ZARPA_LIVE_ROOM_RULE` (a room id; the test creates a guest rule for it with the key and deletes it after) turn on the optional cases. The newer helpers have their own switches: `ZARPA_LIVE_CLIENT_KEY` (a publishable key; add `ZARPA_LIVE_REQUIRE_CLIENT_KEY=1` when the project has `requireClientKey` on), `ZARPA_LIVE_OAUTH_SUCCESS` (a URL on one of the project's platforms), `ZARPA_LIVE_FILES=1` and `ZARPA_LIVE_ACCESS=1` (each creates a bucket or a database and deletes it after).
 
 ## License
 

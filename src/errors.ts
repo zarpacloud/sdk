@@ -23,9 +23,9 @@ export class ZarpaConfigError extends ZarpaError {
 
 export type ZarpaFeature = 'search';
 
-/** Engine piece that brings each not-yet-shipped feature. */
+/** Engine piece that brings each not-yet-shipped feature (customer words, no internal names). */
 const FEATURE_PIECE: Record<ZarpaFeature, string> = {
-  search: 'search (E4)',
+  search: 'full-text search',
 };
 
 /** A feature whose engine side has not shipped yet. */

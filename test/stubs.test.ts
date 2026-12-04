@@ -10,7 +10,9 @@ describe('stubs', () => {
   test('search rejects as unavailable', async () => expect(search(client, req)).rejects.toMatchObject({ feature: 'search' }));
 
   test('errors name the engine piece that brings each feature', async () => {
-    await expect(search(client, req)).rejects.toThrow(/E4/);
+    await expect(search(client, req)).rejects.toThrow(/engine's full-text search/);
+    // Customer words only: no internal phase or task names.
+    await expect(search(client, req)).rejects.not.toThrow(/\b[A-Z]\d\b/);
     await expect(search(client, req)).rejects.toBeInstanceOf(ZarpaUnavailableError);
   });
 
