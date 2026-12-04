@@ -47,7 +47,7 @@ export type {
 export { search } from './search.js';
 export type { SearchHit, SearchRequest } from './search.js';
 export { fixOf } from './fix.js';
-export type { Fix, FixKind } from './fix.js';
+export type { Fix, FixKind, FixOfOptions } from './fix.js';
 export { videos, JWT_HEADER } from './videos.js';
 export type {
   AttachJwtOptions,

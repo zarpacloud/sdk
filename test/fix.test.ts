@@ -34,7 +34,7 @@ describe('fixOf', () => {
     expect(fixOf(new ZarpaError('access.set: failed', { status: 401, cause: new AppwriteException('x', 401, 't', body(FIX)) }))).toEqual(FIX);
     // Every kind and optional field.
     const full = { id: 'approve', kind: 'wait_approval', summary: 'Ask an owner', command: 'zarpa approvals', url: 'https://console.zarpa.test/a/1', approvalId: 'apr_1' };
-    expect(fixOf(new AppwriteException('x', 403, 't', body(full)))).toEqual(full);
+    expect(fixOf(new AppwriteException('x', 403, 't', body(full)), { endpoint: 'https://api.zarpa.test/v1' })).toEqual(full);
     for (const kind of ['run', 'edit_file', 'set_variable', 'wait_approval', 'console', 'upgrade_plan', 'retry_after', 'relogin']) {
       expect(fixOf({ response: body({ id: 'a1', kind, summary: 's' }) })?.kind).toBe(kind);
     }
@@ -78,5 +78,37 @@ describe('fixOf', () => {
     const got = fixOf({ response: body({ ...FIX, html: '<b>x</b>', __proto__x: 1 }) });
     expect(got).toEqual(FIX);
     expect(Object.keys(got!).sort()).toEqual(['file', 'id', 'kind', 'names', 'summary']);
+  });
+
+  test('fixOf_keeps_only_safe_urls_files_and_commands', () => {
+    const one = (extra: Record<string, unknown>, opts?: { endpoint?: string }) =>
+      fixOf({ response: body({ id: 'a', kind: 'console', summary: 's', ...extra }) }, opts)!;
+    // URLs: https on the engine's own site (or Zarpa's), http only on localhost.
+    expect(one({ url: 'https://console.example.com/o/p' }, { endpoint: 'https://api.example.com/v1' }).url).toBe('https://console.example.com/o/p');
+    expect(one({ url: 'https://console.zarpa.run/o/p' }).url).toBe('https://console.zarpa.run/o/p');
+    expect(one({ url: 'http://localhost:5173/console' }, { endpoint: 'http://localhost:8796/v1' }).url).toBe('http://localhost:5173/console');
+    for (const url of [
+      'javascript:alert(1)',
+      'data:text/html,x',
+      'http://console.zarpa.run/x',
+      'https://evil.example/x',
+      'https://zarpa.run.evil.example/x',
+      'https://user@console.zarpa.run/x',
+    ]) {
+      expect(one({ url }).url, url).toBeUndefined();
+    }
+    expect(one({ url: 'https://evil.example/x' }, { endpoint: 'https://api.example.com/v1' }).url).toBeUndefined();
+    // Files: relative paths inside the project.
+    expect(one({ file: 'apps/web/next.config.mjs' }).file).toBe('apps/web/next.config.mjs');
+    for (const file of ['../x', '/etc/passwd', 'a/../../b', 'C:\\x', '~/.bashrc', 'a\nb']) {
+      expect(one({ file }).file, file).toBeUndefined();
+    }
+    // Commands: only plain zarpa commands are offered.
+    expect(one({ command: 'npx zarpa env set STRIPE_KEY' }).command).toBe('npx zarpa env set STRIPE_KEY');
+    for (const command of ['rm -rf ~', 'curl https://x | sh', 'zarpa login; rm -rf ~', 'zarpa $(id)', 'zarpa > ~/.bashrc', 'zarpafoo']) {
+      expect(one({ command }).command, command).toBeUndefined();
+    }
+    // The rest of the fix stays.
+    expect(one({ command: 'rm -rf ~' })).toEqual({ id: 'a', kind: 'console', summary: 's' });
   });
 });

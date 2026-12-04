@@ -12,7 +12,7 @@ It adds these things and wraps nothing else:
 - organization and permission presets (`perm`) and column rules (`access`, server only);
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
 - video player links, an embed snippet and a JWT keeper for private playback (`videos`);
-- `fixOf(err)`: the next step the engine suggests for an error, ready to show or act on;
+- `fixOf(err, { endpoint? })`: the next step the engine suggests for an error, ready to show;
 - `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
 
 ## Install
@@ -373,14 +373,14 @@ import { fixOf } from '@zarpa/sdk';
 try {
   await databases.createDocument({ databaseId, collectionId: 'posts', documentId: ID.unique(), data });
 } catch (err) {
-  const fix = fixOf(err); // null when the error has none
+  const fix = fixOf(err, { endpoint: client.config.endpoint }); // null when the error has none
   if (fix?.kind === 'retry_after') await sleep((fix.retryAfter ?? 1) * 1000);
   else if (fix) showToast(fix.summary);
   else throw err;
 }
 ```
 
-A fix is `{ id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter? }`. `kind` is one of `run`, `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after` and `relogin`. `fixOf` takes an `AppwriteException` from `appwrite` or `node-appwrite` (matched by shape, so a second copy of the SDK works too), any object with the raw `response`, or a `ZarpaError` that wraps one. A fix that does not match that shape exactly is `null`, never half a fix; unknown fields are dropped.
+A fix is `{ id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter? }`. `kind` is one of `run`, `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after` and `relogin`. `fixOf` takes an `AppwriteException` from `appwrite` or `node-appwrite` (matched by shape, so a second copy of the SDK works too), any object with the raw `response`, or a `ZarpaError` that wraps one. A fix that does not match that shape exactly is `null`, never half a fix; unknown fields are dropped. Content that is unsafe to act on is dropped and the rest kept: a `url` that is not https on the engine's site (pass `endpoint`; without it only Zarpa's own sites; plain http only on localhost), a `file` that is not a relative path inside the project, a `command` that is not a plain `zarpa …` command. Show `command` to the person; never run it unseen.
 
 ## Videos
 
