@@ -1,8 +1,27 @@
 {
   "name": "@zarpa/sdk",
   "version": "0.1.0",
-  "description": "Thin helpers over the appwrite and node-appwrite SDKs for Zarpa projects",
+  "description": "TypeScript helpers for Zarpa projects over the official appwrite and node-appwrite SDKs: config, clients, typed collections, OAuth, file links, permissions, rooms, video playback and error fixes",
   "license": "MIT",
+  "keywords": [
+    "zarpa",
+    "appwrite",
+    "node-appwrite",
+    "backend",
+    "baas",
+    "sdk",
+    "typescript",
+    "realtime",
+    "rooms",
+    "oauth",
+    "storage",
+    "video",
+    "nextjs"
+  ],
+  "homepage": "https://github.com/zarpacloud/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/zarpacloud/sdk/issues"
+  },
   "type": "module",
   "repository": {
     "type": "git",
@@ -17,6 +36,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
