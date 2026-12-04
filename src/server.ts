@@ -16,7 +16,8 @@ import { revokeSignedUrls, signedUrl } from './files-server.js';
 import { rooms as clientRooms } from './rooms.js';
 import { roomsServer } from './rooms-server.js';
 
-export { createGuestClient, guestHeaders } from './guest.js';
+import { createGuestClient as guestClient, type ZarpaGuestClient } from './guest.js';
+export { guestHeaders } from './guest.js';
 export type { GuestDatabases, GuestStorage, ZarpaGuestClient } from './guest.js';
 export type { LiveRoom, RoomsServer, RoomsServerClientLike } from './rooms-server.js';
 export type { FilesServerClientLike, SignedUrl, SignedUrlOptions } from './files-server.js';
@@ -35,6 +36,35 @@ export const files = Object.freeze({ ...clientFiles, signedUrl, revokeSignedUrls
  * API (send as the server, set state, kick, close, read live members).
  */
 export const rooms = Object.freeze({ ...clientRooms, server: roomsServer });
+
+/** The app identity's variable: the engine sets it in an app with a server. */
+export const APP_IDENTITY_ENV = 'ZARPA_APP_IDENTITY';
+/** The header the identity travels in. */
+export const APP_IDENTITY_HEADER = 'x-zarpa-app';
+const APP_IDENTITY_RE = /^zap_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+/**
+ * The app's identity when this code runs as a Zarpa app with a server
+ * (`ZARPA_APP_IDENTITY`, set by the engine): sent as `x-zarpa-app`, it
+ * tells the engine the calls are the app's own, so its per-address traffic
+ * limits do not count all the app's visitors as one address. It grants no
+ * permission: each request keeps its own session, JWT, key or guest role.
+ * Read from the server environment only; this entry never runs in a
+ * browser build (see server-browser.ts). `undefined` when unset or malformed.
+ */
+export function appIdentity(env: EnvLike = typeof process === 'undefined' ? {} : process.env): string | undefined {
+  const v = env[APP_IDENTITY_ENV]?.trim();
+  return v && v.length <= 1024 && APP_IDENTITY_RE.test(v) ? v : undefined;
+}
+
+/**
+ * The guest client (see `createGuestClient` in `guest.ts`), with the app's
+ * identity when the server environment has one.
+ */
+export function createGuestClient(cfg: ZarpaPublicConfig): ZarpaGuestClient {
+  const id = appIdentity();
+  return guestClient(cfg, id === undefined ? {} : { appIdentity: id });
+}
 
 export interface ZarpaServerConfig extends ZarpaPublicConfig {
   readonly apiKey: string;
@@ -162,6 +192,8 @@ export function createServerClient(cfg: ZarpaServerConfig): ZarpaServerClient {
   // Re-checked here: a hand-built config must not send the key over plain http.
   const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
   const client = new Client().setEndpoint(endpoint).setProject(cfg.projectId).setKey(cfg.apiKey);
+  const id = appIdentity();
+  if (id !== undefined) client.addHeader(APP_IDENTITY_HEADER, id);
   return Object.freeze({
     client,
     databases: new Databases(client),
@@ -200,6 +232,8 @@ export function createSessionClient(cfg: ZarpaPublicConfig, auth: { session: str
   else if (typeof jwt === 'string' && jwt.length > 0) client.setJWT(jwt);
   else throw new ZarpaConfigError('createSessionClient needs { session } or { jwt } with a value.');
   if (cfg.clientKey !== undefined) client.addHeader(CLIENT_KEY_HEADER, checkClientKey(cfg.clientKey, 'clientKey'));
+  const id = appIdentity();
+  if (id !== undefined) client.addHeader(APP_IDENTITY_HEADER, id);
   return Object.freeze({
     client,
     account: new Account(client),
@@ -232,6 +266,8 @@ export async function userFromJwt(cfg: ZarpaPublicConfig, jwt: string): Promise<
     'x-appwrite-jwt': jwt,
   };
   if (cfg.clientKey !== undefined) headers[CLIENT_KEY_HEADER.toLowerCase()] = checkClientKey(cfg.clientKey, 'clientKey');
+  const id = appIdentity();
+  if (id !== undefined) headers[APP_IDENTITY_HEADER] = id;
   const res = await fetch(`${endpoint}/account`, {
     method: 'GET',
     headers,

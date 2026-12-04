@@ -56,7 +56,14 @@ const TIMEOUT_MS = 15_000;
  * cookie, X-Fallback-Cookies, Authorization) are therefore never sent. The
  * publishable key is not a credential: it never changes who the request is.
  */
-const ALLOWED_HEADERS = new Set(['accept', 'x-appwrite-project', 'x-appwrite-response-format', CLIENT_KEY_HEADER.toLowerCase()]);
+const ALLOWED_HEADERS = new Set([
+  'accept',
+  'x-appwrite-project',
+  'x-appwrite-response-format',
+  CLIENT_KEY_HEADER.toLowerCase(),
+  // The app's identity (not a credential: it never changes who the request is).
+  'x-zarpa-app',
+]);
 
 /** Keeps only allowlisted header names (case-insensitive). Exported for tests. */
 export function guestHeaders(headers: Record<string, string>): Record<string, string> {
@@ -80,7 +87,7 @@ const readOnly = () => Promise.reject(new ZarpaConfigError('The guest client is 
  * The guest client for `cfg` (the public config: endpoint, project). Refuses
  * a config that carries `apiKey`, such as the object from readServerConfig.
  */
-export function createGuestClient(cfg: ZarpaPublicConfig): ZarpaGuestClient {
+export function createGuestClient(cfg: ZarpaPublicConfig, opts: { appIdentity?: string } = {}): ZarpaGuestClient {
   // `in` also sees the prototype getter of readServerConfig's object.
   if ('apiKey' in cfg) {
     throw new ZarpaConfigError(
@@ -93,6 +100,8 @@ export function createGuestClient(cfg: ZarpaPublicConfig): ZarpaGuestClient {
   const projectId = cfg.projectId;
   // Fixed at creation too; a secret key put here is refused.
   const clientKey = cfg.clientKey === undefined ? undefined : checkClientKey(cfg.clientKey, 'clientKey');
+  // Fixed at creation (the server entry passes ZARPA_APP_IDENTITY).
+  const appIdentity = opts.appIdentity;
 
   async function send(path: string, query: string[] | undefined, as: 'json' | 'bytes'): Promise<any> {
     const url = new URL(`${endpoint}${path}`);
@@ -103,6 +112,7 @@ export function createGuestClient(cfg: ZarpaPublicConfig): ZarpaGuestClient {
       'x-appwrite-response-format': RESPONSE_FORMAT,
     };
     if (clientKey) base[CLIENT_KEY_HEADER.toLowerCase()] = clientKey;
+    if (appIdentity) base['x-zarpa-app'] = appIdentity;
     const headers = guestHeaders(base);
     // Never follow a redirect: it could lead anywhere, and the engine sends none for reads.
     const res = await fetch(url, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
