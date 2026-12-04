@@ -262,6 +262,16 @@ describe('videos.attachJwt', () => {
     const other = { headers: {} as Record<string, string>, uris: ['https://analytics.example/beacon'] };
     filters[0]!(0, other);
     expect(other.headers[JWT_HEADER]).toBeUndefined();
+    // Shaka retries and falls back through every URI: all must be the engine's.
+    const mixed = { headers: {} as Record<string, string>, uris: ['https://api.zarpa.test/v1/videos/v1/master.m3u8', 'https://cdn.example/mirror.m3u8'] };
+    filters[0]!(0, mixed);
+    expect(mixed.headers[JWT_HEADER]).toBeUndefined();
+    const none = { headers: {} as Record<string, string>, uris: [] as string[] };
+    filters[0]!(0, none);
+    expect(none.headers[JWT_HEADER]).toBeUndefined();
+    const both = { headers: {} as Record<string, string>, uris: ['https://api.zarpa.test/a', 'https://api.zarpa.test/b'] };
+    filters[0]!(0, both);
+    expect(both.headers[JWT_HEADER]).toBe(JWT1);
     b.dispose();
 
     // A player that fetches URLs and no origin to limit the JWT to: refused.

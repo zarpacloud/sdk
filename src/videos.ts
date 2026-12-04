@@ -307,7 +307,9 @@ export function attachJwt(player: JwtPlayerLike, account: JwtAccountLike, opts: 
     if (!engine) throw new ZarpaConfigError('videos.attachJwt: the shaka player has no networking engine (was it destroyed?).');
     allowed = jwtOrigins(opts.origins, account);
     const filter: ShakaRequestFilter = (_type, request) => {
-      if (current && sendsTo(request.uris?.[0])) request.headers[JWT_HEADER] = current;
+      // Shaka retries and falls back through every URI of a request: each must be the engine's.
+      const uris = request.uris ?? [];
+      if (current && uris.length > 0 && uris.every((u) => sendsTo(u))) request.headers[JWT_HEADER] = current;
     };
     engine.registerRequestFilter(filter);
     detach = () => engine.unregisterRequestFilter(filter);
