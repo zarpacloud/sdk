@@ -12,7 +12,7 @@ It adds these things and wraps nothing else:
 - organization and permission presets (`perm`) and column rules (`access`, server only);
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
 - video player links, an embed snippet and a JWT keeper for private playback (`videos`);
-- `fixOf(err, { endpoint? })`: the next step the engine suggests for an error, ready to show;
+- `fixOf(err, { endpoint?, consoleUrl? })`: the next step the engine suggests for an error, ready to show;
 - `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
 
 ## Install
@@ -380,7 +380,7 @@ try {
 }
 ```
 
-A fix is `{ id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter? }`. `kind` is one of `run`, `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after` and `relogin`. `fixOf` takes an `AppwriteException` from `appwrite` or `node-appwrite` (matched by shape, so a second copy of the SDK works too), any object with the raw `response`, or a `ZarpaError` that wraps one. A fix that does not match that shape exactly is `null`, never half a fix; unknown fields are dropped. Content that is unsafe to act on is dropped and the rest kept: a `url` that is not https on the engine's site (pass `endpoint`; without it only Zarpa's own sites; plain http only on localhost), a `file` that is not a relative path inside the project, a `command` that is not a plain `zarpa …` command. Show `command` to the person; never run it unseen.
+A fix is `{ id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter? }`. `kind` is one of `run`, `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after` and `relogin`. `fixOf` takes an `AppwriteException` from `appwrite` or `node-appwrite` (matched by shape, so a second copy of the SDK works too), any object with the raw `response`, or a `ZarpaError` that wraps one. A fix that does not match that shape exactly is `null`, never half a fix; unknown fields are dropped. Content that is unsafe to act on is dropped and the rest kept: a `url` that is not on the exact origin of `endpoint` or `consoleUrl` (with neither, no URL is kept; plain http only on localhost), a `file` that is not a relative path inside the project, a `command` that is not a plain `zarpa …` command. Show `command` to the person; never run it unseen.
 
 ## Videos
 
@@ -411,7 +411,7 @@ keeper.dispose();
 
 - `playerUrl` options: `start` (seconds, `90`, `1m30s` or `1:02:03`), `autoplay`, `muted`, `loop`, `controls` (on by default), `color` (3 or 6 hex digits), `jwt`. Anything else in those fields is refused with `ZarpaConfigError`. Browsers autoplay only muted videos.
 - A JWT in a link or an embed lets whoever holds it play as that user until it expires. `embedHtml` with a `jwt` puts it in the page's HTML: everyone who sees the page gets it. Embed public videos that way; for a private video, build the URL in the viewer's own browser with their own JWT.
-- `attachJwt(player, account, { refreshMs?, onError?, origins? })` sends `X-Appwrite-JWT` through hls.js `config.xhrSetup` (chained after yours), a Shaka request filter, or `player.setHeader`. With hls.js and Shaka the JWT goes only to `origins` (default: the origin of the account's client endpoint), never to a CDN, ad or analytics host the player also fetches; a player with only `setHeader` cannot tell hosts apart, so use it only with a player that fetches from the engine alone. `refreshMs` goes from 10 000 to 840 000 (default 600 000). A failed refresh keeps the previous JWT, calls `onError` and tries again at the next tick. `dispose()` stops refreshing and removes the hook. Attach before loading the source.
+- `attachJwt(player, account, { refreshMs?, onError?, origins? })` sends `X-Appwrite-JWT` through hls.js `config.xhrSetup` (chained after yours), a Shaka request filter, or `player.setHeader`. With hls.js and Shaka the JWT goes only to `origins` (for Shaka, every URI of a request, retries and fallbacks included, must be one of them) (default: the origin of the account's client endpoint), never to a CDN, ad or analytics host the player also fetches; a player with only `setHeader` cannot tell hosts apart, so use it only with a player that fetches from the engine alone. `refreshMs` goes from 10 000 to 840 000 (default 600 000). A failed refresh keeps the previous JWT, calls `onError` and tries again at the next tick. `dispose()` stops refreshing and removes the hook. Attach before loading the source.
 
 ## Coming later
 

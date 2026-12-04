@@ -32,7 +32,7 @@ export interface Fix {
   file?: string;
   /** Variables or other names involved (kind `set_variable`). */
   names?: string[];
-  /** Page to open (kinds `console`, `upgrade_plan`): https on the engine's site (http only on localhost). */
+  /** Page to open (kinds `console`, `upgrade_plan`): on the exact origin of `endpoint` or `consoleUrl`. */
   url?: string;
   /** The approval to wait for (kind `wait_approval`). */
   approvalId?: string;
@@ -47,8 +47,6 @@ const STRING_FIELDS = ['command', 'file', 'url', 'approvalId'] as const;
 const COMMAND_RE = /^(?:npx (?:-y )?)?zarpa(?: [A-Za-z0-9_./:=,@+-]+)*$/;
 // A relative path inside the project; `..` segments are refused separately.
 const FILE_RE = /^[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$/;
-// Zarpa's own sites, accepted when the caller does not name its engine.
-const KNOWN_SITES = ['zarpa.run'];
 // Error bodies are small; anything bigger is not the engine's.
 const MAX_BODY = 64 * 1024;
 
@@ -73,27 +71,25 @@ function bodyOf(err: unknown): Record<string, unknown> | null {
 }
 
 export interface FixOfOptions {
-  /** The engine endpoint the error came from: fix URLs must be on its site (same last two labels). */
+  /** The engine endpoint the error came from: a fix URL on its exact origin is kept. */
   endpoint?: string;
+  /** The console the app trusts (`https://console.example.com`): a fix URL on its exact origin is kept. */
+  consoleUrl?: string;
 }
 
 const isLoopback = (h: string) => h === 'localhost' || h.endsWith('.localhost') || h === '127.0.0.1' || h === '[::1]';
 
-/** The last two labels of a host; an IP address is itself. */
-function site(host: string): string {
-  if (/^[\d.]+$/.test(host) || host.startsWith('[')) return host;
-  return host.split('.').slice(-2).join('.');
-}
-
-function hostOf(url: string): string | null {
+function originOf(raw: string | undefined): string | null {
+  if (!raw) return null;
   try {
-    return new URL(url).hostname.toLowerCase();
+    return new URL(raw).origin;
   } catch {
     return null;
   }
 }
 
-function safeUrl(raw: string, endpoint: string | undefined): boolean {
+/** https (http only on localhost), no user info, and exactly the engine's or the console's origin. */
+function safeUrl(raw: string, opts: FixOfOptions): boolean {
   let u: URL;
   try {
     u = new URL(raw);
@@ -101,14 +97,9 @@ function safeUrl(raw: string, endpoint: string | undefined): boolean {
     return false;
   }
   if (u.username || u.password || raw.length > 2048) return false;
-  const host = u.hostname.toLowerCase();
-  const engine = endpoint ? hostOf(endpoint) : null;
-  if (u.protocol === 'http:') {
-    if (!(isLoopback(host) && engine && isLoopback(engine))) return false;
-  } else if (u.protocol !== 'https:') {
-    return false;
-  }
-  return engine ? site(host) === site(engine) : KNOWN_SITES.includes(site(host));
+  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && isLoopback(u.hostname.toLowerCase())))) return false;
+  const allowed = [originOf(opts.endpoint), originOf(opts.consoleUrl)].filter((o): o is string => o !== null && o !== 'null');
+  return allowed.includes(u.origin);
 }
 
 function safeFile(p: string): boolean {
@@ -140,7 +131,7 @@ function parseFix(raw: unknown, opts: FixOfOptions = {}): Fix | null {
   // Well-typed but unsafe content is dropped; the rest of the fix stays.
   if (fix.command !== undefined && !(fix.command.length <= 200 && COMMAND_RE.test(fix.command))) delete fix.command;
   if (fix.file !== undefined && !safeFile(fix.file)) delete fix.file;
-  if (fix.url !== undefined && !safeUrl(fix.url, opts.endpoint)) delete fix.url;
+  if (fix.url !== undefined && !safeUrl(fix.url, opts)) delete fix.url;
   return fix;
 }
 
@@ -150,8 +141,8 @@ function parseFix(raw: unknown, opts: FixOfOptions = {}): Fix | null {
  * (any copy: it is matched by shape, not `instanceof`), a plain object with
  * a `response`, or a `ZarpaError` whose `cause` is one of those. Anything
  * malformed is `null`, never a partial fix. Content that is unsafe to act on
- * is dropped: a `url` that is not https on the engine's site (pass
- * `endpoint`; without it only Zarpa's own sites), a `file` outside the
+ * is dropped: a `url` that is not on the exact origin of `endpoint` or
+ * `consoleUrl` (none given: no URL is kept), a `file` outside the
  * project, a `command` that is not a plain `zarpa` command.
  */
 export function fixOf(err: unknown, opts: FixOfOptions = {}): Fix | null {
