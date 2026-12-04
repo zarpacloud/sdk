@@ -76,13 +76,14 @@ export interface ShakaNetworkingEngineLike {
   unregisterRequestFilter(filter: ShakaRequestFilter): void;
 }
 
-export type ShakaRequestFilter = (type: number, request: { headers: Record<string, string> }) => void;
+export type ShakaRequestFilter = (type: number, request: { headers: Record<string, string>; uris?: string[] }) => void;
 
 export type JwtPlayerLike = HeaderPlayerLike | HlsLike | ShakaLike;
 
-/** The part of `appwrite` `Account` used to get a JWT. */
+/** The part of `appwrite` `Account` used to get a JWT (its `client` gives the engine origin). */
 export interface JwtAccountLike {
   createJWT(): Promise<{ jwt: string }>;
+  client?: { config?: { endpoint?: string } };
 }
 
 export interface AttachJwtOptions {
@@ -90,6 +91,14 @@ export interface AttachJwtOptions {
   refreshMs?: number;
   /** Called when getting a JWT fails. The previous JWT stays in use and the next tick tries again. */
   onError?: (err: unknown) => void;
+  /**
+   * Origins that receive the JWT (`https://api.example.com`). Default: the
+   * origin of the account's client endpoint. hls.js and Shaka requests to
+   * any other host (a CDN, ads, analytics) never get it. A player with only
+   * `setHeader` cannot tell hosts apart: use it only with a player that
+   * fetches from the engine alone.
+   */
+  origins?: string[];
 }
 
 export interface JwtAttachment {
@@ -114,6 +123,31 @@ const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const FLAGS = ['autoplay', 'muted', 'loop'] as const;
 const MIN_REFRESH = 10_000;
 const MAX_REFRESH = 840_000;
+
+/** The origins `attachJwt` may send the JWT to: `origins`, else the account client's endpoint origin. */
+function jwtOrigins(origins: string[] | undefined, account: JwtAccountLike): Set<string> {
+  const raw = origins ?? (account?.client?.config?.endpoint ? [account.client.config.endpoint] : []);
+  const out = new Set<string>();
+  for (const o of raw) {
+    let u: URL | undefined;
+    try {
+      u = new URL(o);
+    } catch {
+      u = undefined;
+    }
+    const local = u && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]');
+    if (!u || !(u.protocol === 'https:' || (u.protocol === 'http:' && local)) || u.username || u.password) {
+      throw new ZarpaConfigError('videos.attachJwt: each origin must be an https URL (http only on localhost).');
+    }
+    out.add(u.origin);
+  }
+  if (out.size === 0) {
+    throw new ZarpaConfigError(
+      'videos.attachJwt: no origin to send the JWT to: pass origins (the engine origin) or an account whose client has an endpoint.',
+    );
+  }
+  return out;
+}
 
 function projectOf(target: VideoTargetLike): string {
   const project = target && typeof target === 'object' ? ('config' in target ? target.config?.project : target.projectId) : undefined;
@@ -251,6 +285,16 @@ export function attachJwt(player: JwtPlayerLike, account: JwtAccountLike, opts: 
     throw new ZarpaConfigError('videos.attachJwt: account must have createJWT() (an appwrite Account).');
   }
   const onError = opts.onError;
+  // Set for players that fetch URLs (hls.js, Shaka), once the player is known to be usable.
+  let allowed = new Set<string>();
+  const sendsTo = (url: string | undefined): boolean => {
+    if (typeof url !== 'string') return false;
+    try {
+      return allowed.has(new URL(url).origin);
+    } catch {
+      return false;
+    }
+  };
 
   let current: string | undefined;
   let disposed = false;
@@ -261,19 +305,21 @@ export function attachJwt(player: JwtPlayerLike, account: JwtAccountLike, opts: 
   if (isShaka(player)) {
     const engine = player.getNetworkingEngine();
     if (!engine) throw new ZarpaConfigError('videos.attachJwt: the shaka player has no networking engine (was it destroyed?).');
+    allowed = jwtOrigins(opts.origins, account);
     const filter: ShakaRequestFilter = (_type, request) => {
-      if (current) request.headers[JWT_HEADER] = current;
+      if (current && sendsTo(request.uris?.[0])) request.headers[JWT_HEADER] = current;
     };
     engine.registerRequestFilter(filter);
     detach = () => engine.unregisterRequestFilter(filter);
   } else if (isHls(player)) {
+    allowed = jwtOrigins(opts.origins, account);
     const config = player.config;
     const prev = config.xhrSetup;
     const setup = function (this: unknown, xhr: XhrLike, url: string): void | Promise<void> {
       const apply = () => {
         // hls.js opens the request itself only when xhrSetup did not.
         if (xhr.readyState === 0) xhr.open('GET', url, true);
-        if (current) xhr.setRequestHeader(JWT_HEADER, current);
+        if (current && sendsTo(url)) xhr.setRequestHeader(JWT_HEADER, current);
       };
       const r = prev ? prev.call(config, xhr, url) : undefined;
       if (r && typeof (r as Promise<void>).then === 'function') return (r as Promise<void>).then(apply);

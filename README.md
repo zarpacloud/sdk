@@ -411,7 +411,7 @@ keeper.dispose();
 
 - `playerUrl` options: `start` (seconds, `90`, `1m30s` or `1:02:03`), `autoplay`, `muted`, `loop`, `controls` (on by default), `color` (3 or 6 hex digits), `jwt`. Anything else in those fields is refused with `ZarpaConfigError`. Browsers autoplay only muted videos.
 - A JWT in a link or an embed lets whoever holds it play as that user until it expires. `embedHtml` with a `jwt` puts it in the page's HTML: everyone who sees the page gets it. Embed public videos that way; for a private video, build the URL in the viewer's own browser with their own JWT.
-- `attachJwt(player, account, { refreshMs?, onError? })` sends `X-Appwrite-JWT` through hls.js `config.xhrSetup` (chained after yours), a Shaka request filter, or `player.setHeader`. `refreshMs` goes from 10 000 to 840 000 (default 600 000). A failed refresh keeps the previous JWT, calls `onError` and tries again at the next tick. `dispose()` stops refreshing and removes the hook. Attach before loading the source.
+- `attachJwt(player, account, { refreshMs?, onError?, origins? })` sends `X-Appwrite-JWT` through hls.js `config.xhrSetup` (chained after yours), a Shaka request filter, or `player.setHeader`. With hls.js and Shaka the JWT goes only to `origins` (default: the origin of the account's client endpoint), never to a CDN, ad or analytics host the player also fetches; a player with only `setHeader` cannot tell hosts apart, so use it only with a player that fetches from the engine alone. `refreshMs` goes from 10 000 to 840 000 (default 600 000). A failed refresh keeps the previous JWT, calls `onError` and tries again at the next tick. `dispose()` stops refreshing and removes the hook. Attach before loading the source.
 
 ## Coming later
 

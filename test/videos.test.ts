@@ -189,7 +189,7 @@ describe('videos.attachJwt', () => {
       calls.push(`prev ${url}`);
     };
     const hls = { config: { xhrSetup: prev } as { xhrSetup?: (xhr: XhrLike, url: string) => void | Promise<void> } };
-    const a = videos.attachJwt(hls, account(JWT1));
+    const a = videos.attachJwt(hls, account(JWT1), { origins: ['https://api.zarpa.test'] });
     await a.ready;
     expect(hls.config.xhrSetup).not.toBe(prev);
 
@@ -210,7 +210,7 @@ describe('videos.attachJwt', () => {
 
     // Without a previous hook, dispose removes ours.
     const bare = { config: {} as { xhrSetup?: (xhr: XhrLike, url: string) => void | Promise<void> } };
-    const b = videos.attachJwt(bare, account(JWT1));
+    const b = videos.attachJwt(bare, account(JWT1), { origins: ['https://api.zarpa.test'] });
     await b.ready;
     expect(typeof bare.config.xhrSetup).toBe('function');
     b.dispose();
@@ -218,22 +218,55 @@ describe('videos.attachJwt', () => {
   });
 
   test('shaka: registers a request filter and unregisters it on dispose', async () => {
-    const filters = new Set<(type: number, request: { headers: Record<string, string> }) => void>();
+    const filters = new Set<(type: number, request: { headers: Record<string, string>; uris?: string[] }) => void>();
     const engine = {
       registerRequestFilter: vi.fn((f) => filters.add(f)),
       unregisterRequestFilter: vi.fn((f) => filters.delete(f)),
     };
     const player = { getNetworkingEngine: () => engine };
-    const a = videos.attachJwt(player, account(JWT1));
+    const a = videos.attachJwt(player, account(JWT1), { origins: ['https://api.zarpa.test'] });
     expect(filters.size).toBe(1);
     await a.ready;
-    const request = { headers: {} as Record<string, string> };
+    const request = { headers: {} as Record<string, string>, uris: ['https://api.zarpa.test/v1/videos/v1/master.m3u8'] };
     for (const f of filters) f(0, request);
     expect(request.headers[JWT_HEADER]).toBe(JWT1);
 
     a.dispose();
     expect(engine.unregisterRequestFilter).toHaveBeenCalledTimes(1);
     expect(filters.size).toBe(0);
+  });
+
+  test('the JWT goes only to the engine origin, never to other hosts the player fetches', async () => {
+    // hls.js: the origin comes from the appwrite Account's client.
+    const acct = { ...account(JWT1), client: { config: { endpoint: 'https://api.zarpa.test/v1' } } };
+    const hls = { config: {} as { xhrSetup?: (xhr: XhrLike, url: string) => void | Promise<void> } };
+    const a = videos.attachJwt(hls, acct);
+    await a.ready;
+    const xhr = () => ({ readyState: 1, open: vi.fn(), setRequestHeader: vi.fn() });
+    const cdn = xhr();
+    await hls.config.xhrSetup!(cdn, 'https://cdn.example/ads/segment.ts');
+    expect(cdn.setRequestHeader).not.toHaveBeenCalled();
+    const look = xhr();
+    await hls.config.xhrSetup!(look, 'https://api.zarpa.test.evil.example/v1/videos/v1/master.m3u8');
+    expect(look.setRequestHeader).not.toHaveBeenCalled();
+    const ours = xhr();
+    await hls.config.xhrSetup!(ours, 'https://api.zarpa.test/v1/videos/v1/master.m3u8');
+    expect(ours.setRequestHeader).toHaveBeenCalledWith(JWT_HEADER, JWT1);
+    a.dispose();
+
+    // Shaka: the request's first URI decides.
+    const filters: ((type: number, request: { headers: Record<string, string>; uris?: string[] }) => void)[] = [];
+    const player = { getNetworkingEngine: () => ({ registerRequestFilter: (f: never) => filters.push(f), unregisterRequestFilter: () => {} }) };
+    const b = videos.attachJwt(player, account(JWT1), { origins: ['https://api.zarpa.test'] });
+    await b.ready;
+    const other = { headers: {} as Record<string, string>, uris: ['https://analytics.example/beacon'] };
+    filters[0]!(0, other);
+    expect(other.headers[JWT_HEADER]).toBeUndefined();
+    b.dispose();
+
+    // A player that fetches URLs and no origin to limit the JWT to: refused.
+    refused(() => videos.attachJwt({ config: {} }, account(JWT1)), /origin/);
+    refused(() => videos.attachJwt(player, account(JWT1), { origins: ['javascript:alert(1)'] }), /origin/);
   });
 
   test('refuses a bad refreshMs or an unknown player', () => {
