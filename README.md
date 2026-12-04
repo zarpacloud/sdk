@@ -12,6 +12,7 @@ It adds these things and wraps nothing else:
 - organization and permission presets (`perm`) and column rules (`access`, server only);
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
 - video player links, an embed snippet and a JWT keeper for private playback (`videos`);
+- `fixOf(err)`: the next step the engine suggests for an error, ready to show or act on;
 - `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
 
 ## Install
@@ -362,6 +363,25 @@ A rule with `stateWriters: "server"` lets only these helpers write state; member
 
 Breaking change from the old stub: `on('presence')` now receives `RoomMember[]` (and the change), not member id strings.
 
+## Errors with a fix
+
+Many engine errors carry a `fix`: what to do next (run a command, edit a file, set a variable, wait for an approval, open the console, upgrade the plan, retry later or sign in again). `fixOf` reads it from whatever a `catch` gives you.
+
+```ts
+import { fixOf } from '@zarpa/sdk';
+
+try {
+  await databases.createDocument({ databaseId, collectionId: 'posts', documentId: ID.unique(), data });
+} catch (err) {
+  const fix = fixOf(err); // null when the error has none
+  if (fix?.kind === 'retry_after') await sleep((fix.retryAfter ?? 1) * 1000);
+  else if (fix) showToast(fix.summary);
+  else throw err;
+}
+```
+
+A fix is `{ id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter? }`. `kind` is one of `run`, `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after` and `relogin`. `fixOf` takes an `AppwriteException` from `appwrite` or `node-appwrite` (matched by shape, so a second copy of the SDK works too), any object with the raw `response`, or a `ZarpaError` that wraps one. A fix that does not match that shape exactly is `null`, never half a fix; unknown fields are dropped.
+
 ## Videos
 
 Videos are the Appwrite videos API (`appwrite` / `node-appwrite`); the SDK adds three helpers for playing them, all browser-safe.
@@ -406,6 +426,7 @@ npm install
 npm run check      # tsc --noEmit + vitest
 npm run build      # dist/
 npm pack           # builds, then verifies the export map (scripts/verify-exports.mjs)
+npm run pack-smoke # packs, installs the tarball in a temp dir, type-checks Next.js- and Vite-style fixtures, imports both entries
 ```
 
 `test/live.test.ts` runs against a real engine when `ZARPA_LIVE_ENDPOINT`, `ZARPA_LIVE_PROJECT`, `ZARPA_LIVE_DATABASE` and `ZARPA_LIVE_API_KEY` are set. `ZARPA_LIVE_COLLECTION`, `ZARPA_LIVE_DEMO_EMAIL`/`ZARPA_LIVE_DEMO_PASSWORD` and `ZARPA_LIVE_ROOM_RULE` (a room id; the test creates a guest rule for it with the key and deletes it after) turn on the optional cases. The gaps-plan helpers have their own switches: `ZARPA_LIVE_CLIENT_KEY` (a publishable key; add `ZARPA_LIVE_REQUIRE_CLIENT_KEY=1` when the project has `requireClientKey` on), `ZARPA_LIVE_OAUTH_SUCCESS` (a URL on one of the project's platforms), `ZARPA_LIVE_FILES=1` and `ZARPA_LIVE_ACCESS=1` (each creates a bucket or a database and deletes it after).

@@ -34,7 +34,8 @@
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "test": "vitest run",
     "check": "tsc --noEmit && vitest run",
-    "prepack": "npm run build && node scripts/verify-exports.mjs"
+    "prepack": "npm run build && node scripts/verify-exports.mjs",
+    "pack-smoke": "node scripts/pack-smoke.mjs"
   },
   "peerDependencies": {
     "appwrite": ">=29.3.1 <30",
