@@ -5,7 +5,7 @@
 // (`messages.write` to send, `providers.read`/`providers.write` for the
 // settings), so this is exported from "@zarpa/sdk/server".
 import { clientOf, seg, sender, type EngineClientInput } from './engine-call.js';
-import { ZarpaConfigError } from './errors.js';
+import { ZarpaConfigError, ZarpaError } from './errors.js';
 
 export type MessageChannel = 'email' | 'sms' | 'whatsapp';
 
@@ -143,6 +143,20 @@ export interface MessagingApi {
   updateSettings(input: MessagingSettingsInput): Promise<MessagingSettings>;
 }
 
+/** `retryFailed` stopped at a request that failed as a whole; `results` holds the ones handled before it. */
+export class RetryBatchError extends ZarpaError {
+  readonly results: RetryResult[];
+
+  constructor(message: string, results: RetryResult[], cause: ZarpaError) {
+    const opts: { status?: number; type?: string; cause: unknown } = { cause: cause.cause ?? cause };
+    if (cause.status !== undefined) opts.status = cause.status;
+    if (cause.type !== undefined) opts.type = cause.type;
+    super(message, opts);
+    this.name = 'RetryBatchError';
+    this.results = results;
+  }
+}
+
 /** The engine's cap per retry request. */
 export const RETRY_MAX = 100;
 const SMS_MAX = 1600;
@@ -227,7 +241,14 @@ export function messaging(client: EngineClientInput): MessagingApi {
       const out: RetryReport = { total: 0, retried: 0, results: [], more: false };
       for (let i = 0; i < ids.length; i += RETRY_MAX) {
         const chunk = ids.slice(i, i + RETRY_MAX);
-        const r = ((await send('messaging.retryFailed', 'POST', 'zarpa/messaging/messages/retry', { ids: chunk })) ?? {}) as Partial<RetryReport>;
+        let r: Partial<RetryReport>;
+        try {
+          r = ((await send('messaging.retryFailed', 'POST', 'zarpa/messaging/messages/retry', { ids: chunk })) ?? {}) as Partial<RetryReport>;
+        } catch (e) {
+          // The earlier requests went through: say which, so a caller never retries them blindly.
+          if (i > 0 && e instanceof ZarpaError) throw new RetryBatchError(`${e.message} (messages 1–${i} were handled)`, [...out.results], e);
+          throw e;
+        }
         const byId = new Map((r.results ?? []).map((x) => [x.messageId, x]));
         // Results follow the ids given; an id the engine did not answer for is reported, never dropped.
         for (const id of chunk) {

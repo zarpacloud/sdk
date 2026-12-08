@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import * as browser from '../src/index.js';
 import { ZarpaConfigError, ZarpaError } from '../src/index.js';
 import * as server from '../src/server.js';
-import { createServerClient, e164, messaging, readServerConfig } from '../src/server.js';
+import { createServerClient, e164, messaging, readServerConfig, RetryBatchError } from '../src/server.js';
 import { engine, refusal } from './mock-engine.js';
 
 const cfg = (endpoint: string) =>
@@ -50,6 +50,25 @@ describe('messaging (server)', () => {
       expect(r.retried).toBe(250 - 25);
       expect(r.results[7]).toEqual({ messageId: 'm7', result: 'skipped', newMessageId: null, reason: 'retry_open' });
       expect(r.results[8]!.newMessageId).toBe('n_m8');
+    } finally {
+      await e.close();
+    }
+  });
+
+  test('retryFailed_keeps_what_was_handled_when_a_later_request_fails', async () => {
+    let n = 0;
+    const e = await engine((s) => {
+      const ids = (JSON.parse(s.body) as { ids: string[] }).ids;
+      if (n++ === 1) return refusal(429, 'general_rate_limit_exceeded', 'Too many requests.');
+      return [200, { total: ids.length, retried: ids.length, results: ids.map((id) => ({ messageId: id, result: 'retried', newMessageId: `n_${id}`, reason: '' })) }];
+    });
+    try {
+      const m = messaging(createServerClient(cfg(e.endpoint)));
+      const err = await m.retryFailed({ ids: Array.from({ length: 150 }, (_, i) => `m${i}`) }).catch((x: unknown) => x);
+      expect(err).toBeInstanceOf(RetryBatchError);
+      expect((err as RetryBatchError).status).toBe(429);
+      expect((err as RetryBatchError).results).toHaveLength(100);
+      expect((err as RetryBatchError).message).toContain('messages 1–100 were handled');
     } finally {
       await e.close();
     }

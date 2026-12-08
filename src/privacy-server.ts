@@ -73,7 +73,10 @@ export function privacyAdmin(client: EngineClientInput): PrivacyAdminApi {
   const send = sender(clientOf(client, 'privacyAdmin'));
   const exportUserPage = async (userId: string, cursor?: string): Promise<AccountExport> => {
     const q: Record<string, unknown> = {};
-    if (cursor !== undefined) q.cursor = cursor;
+    if (cursor !== undefined) {
+      if (typeof cursor !== 'string' || cursor.length === 0 || cursor.length > 512) throw new ZarpaConfigError('privacyAdmin.exportUserPage: cursor must be the nextCursor of the previous page.');
+      q.cursor = cursor;
+    }
     const r = ((await send('privacyAdmin.exportUser', 'GET', `zarpa/users/${seg('userId', userId, 36)}/export`, q)) ?? {}) as Partial<AccountExport>;
     return {
       exportedAt: r.exportedAt ?? '',

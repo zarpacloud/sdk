@@ -42,7 +42,7 @@ export type {
   ListOptions as DomainListOptions,
   WildcardHost,
 } from './domains-server.js';
-export { messaging, e164, RETRY_MAX as MESSAGING_RETRY_MAX } from './messaging-server.js';
+export { messaging, e164, RetryBatchError, RETRY_MAX as MESSAGING_RETRY_MAX } from './messaging-server.js';
 export type {
   Message,
   MessageChannel,

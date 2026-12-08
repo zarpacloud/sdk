@@ -221,6 +221,18 @@ describe('privacyAdmin (server)', () => {
     }
   });
 
+  test('exportUserPage_checks_the_cursor_before_calling', async () => {
+    const e = await engine();
+    try {
+      const p = privacyAdmin(createServerClient(serverCfg(e.endpoint)));
+      await expect(p.exportUserPage('u1', '')).rejects.toBeInstanceOf(ZarpaConfigError);
+      await expect(p.exportUserPage('u1', 'x'.repeat(513))).rejects.toBeInstanceOf(ZarpaConfigError);
+      expect(e.seen).toHaveLength(0);
+    } finally {
+      await e.close();
+    }
+  });
+
   test('privacy_admin_is_server_only', () => {
     expect('privacyAdmin' in browser).toBe(false);
     expect(Object.keys(browser.privacy)).not.toContain('restoreUser');
