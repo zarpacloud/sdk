@@ -10,6 +10,8 @@ It adds these things and wraps nothing else:
 - sign-in with Google, GitHub or Microsoft through the cookie-less OAuth2 token flow (`auth`);
 - file links: file-token links and stateless signed URLs (`files`);
 - organization and permission presets (`perm`) and column rules (`access`, server only);
+- account deletion and data export for your users (`privacy`), and the project's side of it (`privacyAdmin`, server only);
+- resend, bulk retry, SMS and WhatsApp (`messaging`, server only);
 - your customers' own domains (`domains`) and host-to-tenant mapping for multi-tenant apps (`tenants`), server only;
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
 - video player links, an embed snippet and a JWT keeper for private playback (`videos`);
@@ -338,6 +340,61 @@ const [wildcard] = (await api.list({ domain: '*.miapp.store' })).domains;
 await api.hosts.add(wildcard.$id, ['tienda1.miapp.store']);   // on store creation
 await api.hosts.remove(wildcard.$id, 'tienda1.miapp.store');  // on store deletion
 ```
+
+## Let users delete their account and download their data
+
+Privacy laws (LGPD, GDPR, LOPDP, CCPA) give your users the right to delete their account and to get a copy of their data. `privacy` gives your app both, browser-safe, as the signed-in user:
+
+```ts
+import { privacy, ReauthRequiredError } from '@zarpa/sdk';
+
+try {
+  await privacy.deleteAccount(client, { password }); // password only when the session is not recent
+} catch (err) {
+  if (err instanceof ReauthRequiredError) askForPasswordOrSignInAgain(); // OAuth-only accounts sign in again
+  else throw err;
+}
+
+const data = await privacy.exportData(client); // every page joined: profile, sessions, teams, documents, file list
+```
+
+| Call | What it does |
+|---|---|
+| `privacy.deleteAccount(client, { password? })` | `DELETE /v1/account`. With the project's grace period (7 days by default) the account is locked and every session closed; until the date the user can take it back. With no grace period it is deleted now. A session older than the project's limit (15 minutes by default) needs `password`, or `ReauthRequiredError` is thrown. The password goes once in the request body and is never kept or put in an error. |
+| `privacy.exportData(client)` / `privacy.exportPage(client, cursor?)` | `GET /v1/account/export`: profile and preferences, sessions, sign-in methods, team memberships, documents of the collections the project declared, and the files the user uploaded (as a list with download links, not the content). Same recent-session rule. |
+| `privacy.restoreAccount(config, { email, password })` | Takes back a deletion during the grace period. Needs no session (pass `readPublicConfig(...)`) and opens none: sign in afterwards. |
+| `privacy.isDeletionPending(err)` | True for the sign-in error of an account that waits to be deleted: offer `restoreAccount`. |
+
+The official SDK still works: `account.delete()` from `appwrite` calls the same `DELETE /v1/account` and gets the same grace period; `privacy.deleteAccount` only adds the password for an older session and the typed error.
+
+The key-only side is `privacyAdmin(client)` in `@zarpa/sdk/server`: `pending()` (users waiting for their date, `users.read`), `restoreUser(userId)` (`users.write`), `exportUser(userId)` (`users.read`, for a request that came by email), `erasures()` and `verifyErasure(userId)` (the deletion records: a hash of the id, when, and how many rows of each kind; never an email or a name).
+
+## Messages: resend, retry, SMS and WhatsApp (server)
+
+`messaging(client)` from `@zarpa/sdk/server` covers what the official SDK does not. It needs a project key with `messages.write` (`providers.read` / `providers.write` for the settings).
+
+```ts
+import { createServerClient, messaging, readServerConfig } from '@zarpa/sdk/server';
+
+const m = messaging(createServerClient(readServerConfig(process.env)));
+
+const copy = await m.resend(messageId);                 // a new message linked to the original
+const report = await m.retryFailed({ ids: failedIds }); // 100 per request, one result per id, in order
+await m.sendSms({ content: 'Tu código es 123456', phones: ['+593991234567'] });
+await m.sendWhatsapp({ phones: ['+593991234567'], template: { name: 'pedido_listo', language: 'es', params: ['Ana'] } });
+const why = await m.explainSuppression('ana@example.com'); // why, since when, which message
+```
+
+| Call | What it does |
+|---|---|
+| `resend(messageId, { only?, newMessageId? })` | Sends the message again as a new one (`resendOf` points to the original). `only: 'failed'` (the default when the original failed) goes only to who did not get it. It counts toward the daily cap and respects the pause and suppressions like any send; suppressed recipients come back in `skipped`. The body must still be kept: the project keeps it 7 days by default (`bodyDays`). |
+| `retryFailed({ ids } \| { filter })` | By ids: one `{ messageId, result, newMessageId, reason }` per id, in the order given. By filter (`channel`, `since`, `until`): the 100 oldest failed messages, and `more` says whether others are left. A message has at most one retry in progress, so a double click never sends twice. |
+| `sendSms({ content, users?, phones?, messageId?, scheduledAt? })` | SMS with the project's own Twilio, Vonage or Telnyx account. Numbers in international format (`+593…`); a bad number is refused before any request. SMS and WhatsApp come with paid plans. |
+| `sendWhatsapp({ users?, phones?, template? \| text? })` | WhatsApp Cloud API with your own Meta number. Templates by name and language; free text only to numbers that wrote to you in the last 24 hours. |
+| `explainSuppression(address, { channel? })` | `{ suppressed, reason, since, messageId }` for an address or number. |
+| `settings()` / `updateSettings({ bodyDays?, sms?: { dailyCap }, whatsapp?: { dailyCap } })` | How long bodies are kept for resending (0–30 days; 0 removes them at delivery) and the daily spend cap per channel, up to your plan's. |
+
+`e164(raw)` normalizes a number the same way the engine does (`null` when it is not one).
 
 ## Rooms
 

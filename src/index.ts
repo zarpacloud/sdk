@@ -44,6 +44,9 @@ export type {
   WebSocketCtor,
   WebSocketLike,
 } from './rooms.js';
+export { privacy, ReauthRequiredError, REAUTH_REQUIRED, DELETION_PENDING } from './privacy.js';
+export type { AccountExport, DeleteAccountOptions, ExportedDocument, ExportedFile } from './privacy.js';
+export type { EngineClientInput, EngineClientLike } from './engine-call.js';
 export { search } from './search.js';
 export type { SearchHit, SearchRequest } from './search.js';
 export { fixOf } from './fix.js';
