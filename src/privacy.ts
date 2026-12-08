@@ -4,9 +4,10 @@
 // or JWT), never with a key. The key-only side (restore any user, read the
 // deletion records) is `privacyAdmin` in "@zarpa/sdk/server".
 //
-// The official SDK keeps working: `account.delete()` from `appwrite` calls
-// the same `DELETE /v1/account`; this helper only adds the password for a
-// session that is not recent and a typed error for "sign in again".
+// The Appwrite SDKs have no account deletion method; any client that sends
+// `DELETE /v1/account` with the user's session gets the same grace period. This
+// helper adds the password for a session that is not recent and a typed error
+// for "sign in again".
 import { checkClientKey, CLIENT_KEY_HEADER, normalizeEndpoint, type ZarpaPublicConfig } from './config.js';
 import { clientOf, MAX_PAGES, sender, type EngineClientInput } from './engine-call.js';
 import { ZarpaConfigError, ZarpaError } from './errors.js';

@@ -369,7 +369,16 @@ const data = await privacy.exportData(client); // every page joined: profile, se
 | `privacy.restoreAccount(config, { email, password })` | Takes back a deletion during the grace period. Needs no session (pass `readPublicConfig(...)`) and opens none: sign in afterwards. |
 | `privacy.isDeletionPending(err)` | True for the sign-in error of an account that waits to be deleted: offer `restoreAccount`. |
 
-The official SDK still works: `account.delete()` from `appwrite` calls the same `DELETE /v1/account` and gets the same grace period; `privacy.deleteAccount` only adds the password for an older session and the typed error.
+The Appwrite SDKs have no method for this: use `privacy.deleteAccount`. From any other SDK or language, send the request yourself with the user's session; it gets the same grace period:
+
+```http
+DELETE /v1/account
+X-Appwrite-Project: <projectId>
+X-Appwrite-Session: <the user's session>   (or X-Appwrite-JWT: <jwt>)
+Content-Type: application/json
+
+{"password": "…"}                          (only when the sign-in is older than the project allows)
+```
 
 The key-only side is `privacyAdmin(client)` in `@zarpa/sdk/server`: `pending()` (users waiting for their date, `users.read`), `restoreUser(userId)` (`users.write`), `exportUser(userId)` (`users.read`, for a request that came by email), `erasures()` and `verifyErasure(userId)` (the deletion records: a hash of the id, when, and how many rows of each kind; never an email or a name).
 
