@@ -23,6 +23,24 @@ export type { LiveRoom, RoomsServer, RoomsServerClientLike } from './rooms-serve
 export type { FilesServerClientLike, SignedUrl, SignedUrlOptions } from './files-server.js';
 export { access } from './access-server.js';
 export type { AccessApi, AccessClientLike, AccessTarget, ColumnRule, StoredColumnRule } from './access-server.js';
+export { BULK_MAX as DOMAINS_BULK_MAX, domains, DomainsBatchError } from './domains-server.js';
+export type {
+  BulkResult,
+  DnsRecord,
+  Domain,
+  DomainEvent,
+  DomainEventType,
+  DomainFunctionEvent,
+  DomainItem,
+  DomainList,
+  DomainsApi,
+  DomainsClientLike,
+  DomainStatus,
+  DomainSummary,
+  ListOptions as DomainListOptions,
+} from './domains-server.js';
+export { tenants } from './tenants.js';
+export type { HostInput, Resolved, ResolverOptions, TenantHost, TenantResolver } from './tenants.js';
 
 /**
  * `files.tokenUrl` (as in the browser entry) plus the key-only helpers:
