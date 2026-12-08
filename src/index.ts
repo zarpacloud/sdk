@@ -2,20 +2,68 @@
 // node-appwrite; server helpers live in "@zarpa/sdk/server".
 import { Account, Client, Databases, Storage } from 'appwrite';
 import { ZarpaConfigError } from './errors.js';
-import { normalizeEndpoint, type ZarpaPublicConfig } from './config.js';
+import { checkClientKey, CLIENT_KEY_HEADER, normalizeEndpoint, type ZarpaPublicConfig } from './config.js';
 
 export { ID, Permission, Query, Role } from 'appwrite';
 export type { Models } from 'appwrite';
-export { readPublicConfig, normalizeEndpoint, PUBLIC_ENV } from './config.js';
+export { readPublicConfig, normalizeEndpoint, PUBLIC_ENV, CLIENT_KEY_HEADER } from './config.js';
+export { applyClientKey } from './client-key.js';
+export type { HeadersClientLike } from './client-key.js';
+export { auth } from './auth.js';
+export type { AccountLike, CompleteOAuthOptions, OAuthClientLike, OAuthProvider, OAuthStart, OAuthUrlOptions } from './auth.js';
+export { perm } from './perm.js';
+export type { OrgAccess, OrgPermissionOptions } from './perm.js';
+export { files } from './files.js';
+export type {
+  FileLinkMode,
+  FileRef,
+  FileTargetLike,
+  PreviewGravity,
+  PreviewOptions,
+  PreviewOutput,
+  TokenUrlOptions,
+} from './files.js';
 export type { EnvLike, ZarpaPublicConfig } from './config.js';
 export { collection } from './collection.js';
 export type { DatabasesLike, Doc, ListAllOptions, TypedCollection, UpTo } from './collection.js';
-export { ZarpaConfigError, ZarpaError, ZarpaUnavailableError } from './errors.js';
+export { RoomErrorCode, ZarpaConfigError, ZarpaError, ZarpaRoomError, ZarpaUnavailableError } from './errors.js';
 export type { ZarpaFeature } from './errors.js';
 export { rooms } from './rooms.js';
-export type { ClientLike, Room, RoomJoinOptions } from './rooms.js';
+export type {
+  ClientLike,
+  Room,
+  RoomJoinOptions,
+  RoomMember,
+  RoomPresenceChange,
+  RoomSendOptions,
+  RoomSender,
+  RoomStateChange,
+  RoomStateSnapshot,
+  RoomStatus,
+  ServerSender,
+  WebSocketCtor,
+  WebSocketLike,
+} from './rooms.js';
 export { search } from './search.js';
 export type { SearchHit, SearchRequest } from './search.js';
+export { fixOf } from './fix.js';
+export type { Fix, FixKind, FixOfOptions } from './fix.js';
+export { videos, JWT_HEADER } from './videos.js';
+export type {
+  AttachJwtOptions,
+  EmbedHtmlOptions,
+  HeaderPlayerLike,
+  HlsLike,
+  JwtAccountLike,
+  JwtAttachment,
+  JwtPlayerLike,
+  PlayerUrlOptions,
+  ShakaLike,
+  ShakaNetworkingEngineLike,
+  ShakaRequestFilter,
+  VideoTargetLike,
+  XhrLike,
+} from './videos.js';
 
 export interface ZarpaBrowserClient {
   client: Client;
@@ -24,7 +72,11 @@ export interface ZarpaBrowserClient {
   storage: Storage;
 }
 
-/** Appwrite web client for the configured project. Uses the visitor's session, never a key. */
+/**
+ * Appwrite web client for the configured project. Uses the visitor's
+ * session, never a secret key; sends the publishable key
+ * (`X-Zarpa-Client-Key`) when the config has one.
+ */
 export function createBrowserClient(cfg: ZarpaPublicConfig): ZarpaBrowserClient {
   if ('apiKey' in cfg) {
     // A server config passed here would put the key into client-side code.
@@ -32,6 +84,9 @@ export function createBrowserClient(cfg: ZarpaPublicConfig): ZarpaBrowserClient 
   }
   // Re-checked here: a hand-built config must not talk to a remote host over plain http.
   const endpoint = normalizeEndpoint(cfg.endpoint, 'endpoint');
+  // Refuses a secret key put where the publishable one belongs.
+  const clientKey = cfg.clientKey === undefined ? undefined : checkClientKey(cfg.clientKey, 'clientKey');
   const client = new Client().setEndpoint(endpoint).setProject(cfg.projectId);
+  if (clientKey) client.headers[CLIENT_KEY_HEADER] = clientKey;
   return { client, account: new Account(client), databases: new Databases(client), storage: new Storage(client) };
 }

@@ -1,12 +1,31 @@
 {
   "name": "@zarpa/sdk",
   "version": "0.1.0",
-  "description": "Thin helpers over the appwrite and node-appwrite SDKs for Zarpa projects",
+  "description": "TypeScript helpers for Zarpa projects over the official appwrite and node-appwrite SDKs: config, clients, typed collections, OAuth, file links, permissions, rooms, video playback and error fixes",
   "license": "MIT",
+  "keywords": [
+    "zarpa",
+    "appwrite",
+    "node-appwrite",
+    "backend",
+    "baas",
+    "sdk",
+    "typescript",
+    "realtime",
+    "rooms",
+    "oauth",
+    "storage",
+    "video",
+    "nextjs"
+  ],
+  "homepage": "https://github.com/zarpacloud/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/zarpacloud/sdk/issues"
+  },
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OmeniusCorp/zarpa-sdk.git"
+    "url": "git+https://github.com/zarpacloud/sdk.git"
   },
   "engines": {
     "node": ">=20"
@@ -17,6 +36,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -34,7 +56,8 @@
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "test": "vitest run",
     "check": "tsc --noEmit && vitest run",
-    "prepack": "npm run build && node scripts/verify-exports.mjs"
+    "prepack": "npm run build && node scripts/verify-exports.mjs",
+    "pack-smoke": "node scripts/pack-smoke.mjs"
   },
   "peerDependencies": {
     "appwrite": ">=29.3.1 <30",
