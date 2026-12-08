@@ -237,8 +237,12 @@ export function domains(client: DomainsClientLike | { client: DomainsClientLike 
         const got = ((r as { results?: unknown })?.results ?? []) as BulkResult[];
         chunk.forEach((sent, k) => {
           const name = typeof sent === 'string' ? sent : sent.domain;
+          const r = got[k];
+          // Results come in the order sent; one for another name is never attributed here.
           out.push(
-            got[k] ?? { domain: name, result: 'error', data: null, error: { type: 'general_server_error', message: 'The engine sent no result for this name.' } },
+            r && r.domain === name
+              ? r
+              : { domain: name, result: 'error', data: null, error: { type: 'general_server_error', message: 'The engine sent no result for this name.' } },
           );
         });
       }

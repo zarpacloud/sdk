@@ -19,9 +19,17 @@ export type Resolved<T> =
 export interface ResolverOptions<T> {
   /** The app's own hosts (its dashboard, its marketing site): never looked up. */
   appHosts: readonly string[];
-  /** Domains whose one-level subdomains are tenants (`merti.store`: `tienda1.merti.store`). */
+  /**
+   * Domains whose one-level subdomains are tenants (`merti.store`: `tienda1.merti.store`).
+   * A base domain itself is not an app host: list it in `appHosts` if the app answers there
+   * (otherwise it is looked up as `custom`).
+   */
   baseDomains?: readonly string[];
-  /** The tenant of a host, or `null` when there is none. A throw is not cached. */
+  /**
+   * The tenant of a host, or `null` when there is none. A throw is not cached. For a
+   * `custom` host return the tenant only when that domain is that tenant's and Zarpa
+   * verified it (keep the status from the domain events), never on the name alone.
+   */
   lookup(host: Exclude<TenantHost, { kind: 'app' }>): Promise<T | null>;
   /** How long an answer (a miss too) is kept, in ms. 60 000 by default. */
   ttlMs?: number;
@@ -114,17 +122,19 @@ function createResolver<T>(opts: ResolverOptions<T>): TenantResolver<T> {
     // Concurrent requests for one host share a single lookup.
     let p = inflight.get(th.host);
     if (!p) {
-      p = opts.lookup(th).then((tenant) => {
-        cache.set(th.host, { tenant, until: Date.now() + ttl });
+      const mine: Promise<T | null> = opts.lookup(th).then((tenant) => {
+        // Kept only if no forget() happened meanwhile (it drops the lookup in flight).
+        if (inflight.get(th.host) === mine) cache.set(th.host, { tenant, until: Date.now() + ttl });
         while (cache.size > max) cache.delete(cache.keys().next().value!);
         return tenant;
       });
+      p = mine;
       inflight.set(th.host, p);
       // Errors are not cached: the next request tries again.
-      p.then(
-        () => inflight.delete(th.host),
-        () => inflight.delete(th.host),
-      );
+      const done = () => {
+        if (inflight.get(th.host) === mine) inflight.delete(th.host);
+      };
+      p.then(done, done);
     }
     return p;
   }
@@ -139,9 +149,16 @@ function createResolver<T>(opts: ResolverOptions<T>): TenantResolver<T> {
       return tenant === null ? null : { host: th, tenant };
     },
     forget(host?: string) {
-      if (host === undefined) return cache.clear();
+      if (host === undefined) {
+        cache.clear();
+        inflight.clear();
+        return;
+      }
       const h = normalize(host);
-      if (h !== null) cache.delete(h);
+      if (h !== null) {
+        cache.delete(h);
+        inflight.delete(h);
+      }
     },
   });
 }

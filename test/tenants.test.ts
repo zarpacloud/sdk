@@ -103,6 +103,19 @@ describe('tenants.createResolver', () => {
     await r.resolve(req('nadie.com'));
     expect(lookup).toHaveBeenCalledTimes(5);
 
+    // forget() during a lookup: its (old) answer is not kept.
+    let release!: (v: string | null) => void;
+    const slowOld = vi.fn(() => new Promise<string | null>((r) => (release = r)));
+    const r3 = make(slowOld);
+    const pending = r3.resolve(req('moved.com'));
+    r3.forget('moved.com');
+    release('old-tenant');
+    await pending;
+    const again = r3.resolve(req('moved.com'));
+    expect(slowOld).toHaveBeenCalledTimes(2);
+    release('new-tenant');
+    expect((await again)!.tenant).toBe('new-tenant');
+
     // Concurrent requests share one lookup.
     const slow = vi.fn(async () => 't');
     const r2 = make(slow);

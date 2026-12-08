@@ -71,6 +71,7 @@ describe('domains (server)', () => {
       expect(bulks[0]!.headers['x-appwrite-key']).toBe('zk_secret');
       expect(bulks[0]!.headers['x-appwrite-project']).toBe('p1');
       expect(await d.addMany('shop', [])).toEqual([]);
+      expect(out.every((r, i) => r.domain === names[i])).toBe(true);
     } finally {
       await e.close();
     }
@@ -98,6 +99,19 @@ describe('domains (server)', () => {
       const before = e.seen.length;
       await expect(d.addMany('shop', ['a.com', { domain: '' }])).rejects.toBeInstanceOf(ZarpaConfigError);
       expect(e.seen.length).toBe(before);
+    } finally {
+      await e.close();
+    }
+  });
+
+  test('domains_addMany_never_attributes_a_result_to_another_name', async () => {
+    const e = await engine((s) => (s.url.endsWith('/bulk') ? [200, { results: [{ domain: 'b.com', result: 'created', data: dom('b.com'), error: null }] }] : undefined));
+    try {
+      const out = await domains(createServerClient(cfg(e.endpoint))).addMany('shop', ['a.com', 'b.com']);
+      expect(out.map((r) => [r.domain, r.result])).toEqual([
+        ['a.com', 'error'],
+        ['b.com', 'error'],
+      ]);
     } finally {
       await e.close();
     }

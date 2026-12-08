@@ -279,12 +279,13 @@ Entries are roles (`any`, `users`, `user:<id>`, `team:<id>[/<role>]`, `member:<i
 
 ## Custom domains for multi-tenant apps (server)
 
-An app that serves many customers (a store builder, a SaaS with one domain per tenant) connects its customers' domains by API and finds the tenant of each request from its host. Both helpers are exported only from `@zarpa/sdk/server`; the key needs `sites.read` and `sites.write`.
+An app that serves many customers (a store builder, a SaaS with one domain per tenant) connects its customers' domains by API and finds the tenant of each request from its host. Both helpers are exported only from `@zarpa/sdk/server`; `domains` needs a project API key with `sites.read` and `sites.write`.
 
 ```ts
 import { createServerClient, domains, readServerConfig, tenants } from '@zarpa/sdk/server';
 
-const api = domains(createServerClient(readServerConfig(process.env)));
+// A project API key with sites.read and sites.write (an app's server key cannot hold them).
+const api = domains(createServerClient(readServerConfig({ ...process.env, SERVER_API_KEY: process.env.DOMAINS_API_KEY })));
 
 // One customer connects tienda.cliente.com: show them `d.records`.
 const d = await api.add(siteId, 'tienda.cliente.com');
@@ -296,7 +297,7 @@ const results = await api.addMany(siteId, ['a.com', { domain: 'b.com', strict: t
 | Call | What it does |
 |---|---|
 | `domains(client).add(siteId, domain, { strict?, isTarget? })` | Connects one name (`*.tiendas.com` for a wildcard) and returns it with the DNS `records` to show the customer (and `alternativeRecords` for DNS providers that flatten or proxy CNAME records). |
-| `domains(client).addMany(siteId, items)` | Many names: 100 per request, one `{ domain, result, data, error }` per name in the order given; `result` is `created`, `exists`, `invalid`, `limit` (plan limit) or `error`. A bad name does not stop the rest. If a whole request fails, it throws `DomainsBatchError` with the `results` of the names already sent. |
+| `domains(client).addMany(siteId, items)` | Many names: 100 per request, one `{ domain, result, data, error }` per name in the order given (an answer for another name counts as `error`); `result` is `created`, `exists`, `invalid`, `limit` (plan limit) or `error`. A bad name does not stop the rest. If a whole request fails, it throws `DomainsBatchError` with the `results` of the names already sent. |
 | `domains(client).list({ siteId?, status?, search?, wildcard?, limit?, cursor? })` | One page (`limit` 1–500, 100 by default): `{ total, domains, nextCursor }`; pass `nextCursor` back as `cursor` until it is `null`. |
 | `domains(client).get / verify / remove(siteId, domain)` | Read one, check its DNS now (at most once a minute), disconnect it (immediate with a server key). |
 | `domains(client).events({ after?, limit? })` | What happened to the project's domains, oldest first, kept 30 days: `{ events: [{ $id, type, at, reason, domain }], nextAfter }`. Store the last `$id` and pass it as `after` next time. |
@@ -312,7 +313,9 @@ const resolver = tenants.createResolver({
   appHosts: ['app.miapp.com'],          // your own dashboard: never looked up
   baseDomains: ['miapp.store'],         // tienda1.miapp.store -> label "tienda1"
   lookup: async (host) =>               // your database: the tenant or null
-    host.kind === 'subdomain' ? findBySlug(host.label) : findByDomain(host.host),
+    host.kind === 'subdomain' ? findBySlug(host.label) : findVerifiedDomain(host.host),
+  // findVerifiedDomain: the tenant whose own domain this is AND that Zarpa verified
+  // (status kept from the domain events); never a tenant matched on the name alone.
 });
 
 const r = await resolver.resolve(request);
@@ -324,7 +327,7 @@ else { /* r.tenant, r.host.kind is 'subdomain' or 'custom' */ }
 | Call | What it does |
 |---|---|
 | `tenants.hostOf(request)` | The visitor's host from `Host`: lowercase, without port or trailing dot; `null` for an IP address or anything that is not a host name. On Zarpa the engine sets `Host` to the real host and replaces what the client sent; `X-Forwarded-Host` is never read, because a visitor could set it to another tenant's domain. Takes a `Request`, `Headers` or anything with `headers` (Node's `IncomingMessage` too). |
-| `tenants.createResolver({ appHosts, baseDomains?, lookup, ttlMs?, max? })` | Sorts each host into `app`, `subdomain` (one level under a base domain; `a.b.miapp.store` counts as a customer's own name) or `custom`, and calls `lookup` for the last two. Answers, misses included, are kept `ttlMs` (60 s) for up to `max` (1 000) hosts; a `lookup` that throws is not kept, and requests for the same host at the same time share one lookup. `resolver.forget(host)` drops one host (all without an argument). |
+| `tenants.createResolver({ appHosts, baseDomains?, lookup, ttlMs?, max? })` | Sorts each host into `app`, `subdomain` (one level under a base domain; `a.b.miapp.store` and the base domain itself count as `custom`: put the base in `appHosts` if your app answers there) or `custom`, and calls `lookup` for the last two. Answers, misses included, are kept `ttlMs` (60 s) for up to `max` (1 000) hosts; a `lookup` that throws is not kept, and requests for the same host at the same time share one lookup. `resolver.forget(host)` drops one host, a lookup in flight included (all without an argument). |
 
 `www.cliente.com` and `cliente.com` are two names: connect both if the customer uses both. With a wildcard (`*.miapp.store`), every store under it shares one certificate; the engine already keeps each store's cookies to its own host.
 
