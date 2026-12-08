@@ -22,6 +22,7 @@ function run(label, args, code, expectOk) {
 run('"." exposes the browser helpers', [], `const m = await import('@zarpa/sdk'); if (typeof m.readPublicConfig !== 'function' || typeof m.collection !== 'function') process.exit(1);`, true);
 run('"./server" exposes the server helpers in Node', [], `const m = await import('@zarpa/sdk/server'); if (typeof m.createServerClient !== 'function' || typeof m.createGuestClient !== 'function' || typeof m.userFromJwt !== 'function') process.exit(1);`, true);
 run('rooms.server only on "./server"', [], `const b = await import('@zarpa/sdk'); const s = await import('@zarpa/sdk/server'); if (typeof b.rooms.join !== 'function' || 'server' in b.rooms || typeof s.rooms.server !== 'function') process.exit(1);`, true);
+run('domains and tenants only on "./server"', [], `const b = await import('@zarpa/sdk'); const s = await import('@zarpa/sdk/server'); if ('domains' in b || 'tenants' in b || typeof s.domains !== 'function' || typeof s.tenants.hostOf !== 'function') process.exit(1);`, true);
 run('files.signedUrl and access only on "./server"', [], `const b = await import('@zarpa/sdk'); const s = await import('@zarpa/sdk/server'); if (typeof b.files.tokenUrl !== 'function' || 'signedUrl' in b.files || 'access' in b || typeof s.files.signedUrl !== 'function' || typeof s.access !== 'function') process.exit(1);`, true);
 run('"./server" refuses to load under the browser condition', ['--conditions=browser'], `await import('@zarpa/sdk/server');`, false);
 
