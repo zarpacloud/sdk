@@ -37,7 +37,10 @@ export type {
   DomainsClientLike,
   DomainStatus,
   DomainSummary,
+  HostList as WildcardHostList,
+  HostsApi as WildcardHostsApi,
   ListOptions as DomainListOptions,
+  WildcardHost,
 } from './domains-server.js';
 export { tenants } from './tenants.js';
 export type { HostInput, Resolved, ResolverOptions, TenantHost, TenantResolver } from './tenants.js';

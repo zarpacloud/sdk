@@ -1,6 +1,7 @@
 // Custom domains for apps that host their customers' domains (a store
 // builder, a SaaS with one domain per tenant). Server-only: the routes need
-// a key with `sites.read` / `sites.write`, so this is exported from
+// a project API key with only `domains.write` (`domains.read` for read-only
+// use; it can never deploy or delete a site), so this is exported from
 // "@zarpa/sdk/server", never from the browser entry.
 import { ZarpaConfigError, ZarpaError } from './errors.js';
 
@@ -108,11 +109,51 @@ export interface ListOptions {
   status?: DomainStatus;
   /** Part of the name (at most 100 characters). */
   search?: string;
+  /** Exactly this name, any case (`*.tiendas.com` for a wildcard): one domain among thousands, no paging. */
+  domain?: string;
   /** Only wildcards (`true`) or only exact names (`false`). */
   wildcard?: boolean;
   /** 1–500, 100 by default. */
   limit?: number;
   cursor?: string;
+}
+
+/** A tenant name remembered under a wildcard domain. */
+export interface WildcardHost {
+  /** One level under the wildcard (`tienda1.tiendas.com`). */
+  host: string;
+  /** `api`: registered by `hosts.add`, never evicted; `learned`: taught by the app's `Zarpa-Host-Known: 1` answers. */
+  source: 'api' | 'learned' | (string & {});
+  $createdAt: string;
+  /** The last UTC day the name was seen (`YYYY-MM-DD`). */
+  lastSeen: string;
+}
+
+export interface HostList {
+  /** How many names the wildcard remembers (all pages). */
+  total: number;
+  /** By name. */
+  hosts: WildcardHost[];
+  /** Pass back as `cursor` for the next page; `null` on the last one. */
+  nextCursor: string | null;
+}
+
+/**
+ * The tenants of a verified wildcard domain (`/v1/domains/<id>/hosts`).
+ * Register each tenant's name when it is created: a registered name is always
+ * served (never held back by the day's `wildcard_hosts_day` of strangers' new
+ * names) and never ages out. Errors keep the engine's `status` and `type`:
+ * `409 domain_not_verified` until the wildcard verifies, `429` past the plan's
+ * new names for the day, `503` while the wildcard's names are being updated
+ * (retry in a few seconds).
+ */
+export interface HostsApi {
+  /** Registers names (100 per request); `added` are new, `existing` were remembered already. */
+  add(domainId: string, names: readonly string[]): Promise<{ added: string[]; existing: string[] }>;
+  /** One page of the remembered names, by name. */
+  list(domainId: string, opts?: { limit?: number; cursor?: string }): Promise<HostList>;
+  /** Forgets one name (a deleted tenant). */
+  remove(domainId: string, host: string): Promise<void>;
 }
 
 export interface DomainsApi {
@@ -134,6 +175,8 @@ export interface DomainsApi {
   remove(siteId: string, domain: string): Promise<void>;
   /** The project's domain events after `after`, oldest first (kept 30 days). */
   events(opts?: { after?: string; limit?: number }): Promise<{ events: DomainEvent[]; nextAfter: string | null }>;
+  /** The tenant names of a wildcard domain, by its `$id`. */
+  hosts: HostsApi;
 }
 
 /** `addMany` stopped at a request that failed as a whole. */
@@ -148,7 +191,7 @@ export class DomainsBatchError extends ZarpaError {
   }
 }
 
-/** The engine's cap per bulk request. */
+/** The engine's cap per bulk request (domains and wildcard hosts alike). */
 export const BULK_MAX = 100;
 
 /**
@@ -254,6 +297,7 @@ export function domains(client: DomainsClientLike | { client: DomainsClientLike 
       if (opts.siteId !== undefined) q.siteId = opts.siteId;
       if (opts.status !== undefined) q.status = opts.status;
       if (opts.search !== undefined) q.search = opts.search;
+      if (opts.domain !== undefined) q.domain = opts.domain;
       if (opts.wildcard !== undefined) q.wildcard = String(opts.wildcard);
       if (opts.limit !== undefined) q.limit = String(opts.limit);
       if (opts.cursor !== undefined) q.cursor = opts.cursor;
@@ -281,5 +325,45 @@ export function domains(client: DomainsClientLike | { client: DomainsClientLike 
       const next = r.nextAfter;
       return { events: r.events ?? [], nextAfter: next === null || next === undefined ? null : String(next) };
     },
+
+    hosts: Object.freeze({
+      async add(domainId: string, names: readonly string[]) {
+        if (!Array.isArray(names)) throw new ZarpaConfigError('domains.hosts.add: names must be a list.');
+        // Checked before the first request, so a bad entry sends nothing.
+        names.forEach((n) => seg('each host name', n));
+        const path = `domains/${seg('domainId', domainId)}/hosts`;
+        const added: string[] = [];
+        const existing: string[] = [];
+        for (let i = 0; i < names.length; i += BULK_MAX) {
+          const chunk = names.slice(i, i + BULK_MAX);
+          let r: { added?: string[]; existing?: string[] };
+          try {
+            r = ((await c.call('POST', url(path), headers(true), { names: chunk })) ?? {}) as typeof r;
+          } catch (e) {
+            const base = failed('domains.hosts.add', e);
+            const opts: { status?: number; type?: string; cause: unknown } = { cause: e };
+            if (base.status !== undefined) opts.status = base.status;
+            if (base.type !== undefined) opts.type = base.type;
+            const done = i === 0 ? '' : ` (names 1–${i} were registered)`;
+            throw new ZarpaError(`${base.message}${done}`, opts);
+          }
+          added.push(...(r.added ?? []));
+          existing.push(...(r.existing ?? []));
+        }
+        return { added, existing };
+      },
+
+      async list(domainId: string, opts: { limit?: number; cursor?: string } = {}) {
+        const q: Record<string, unknown> = {};
+        if (opts.limit !== undefined) q.limit = String(opts.limit);
+        if (opts.cursor !== undefined) q.cursor = opts.cursor;
+        const r = ((await send('domains.hosts.list', 'GET', `domains/${seg('domainId', domainId)}/hosts`, q)) ?? {}) as Partial<HostList>;
+        return { total: Number(r.total ?? 0), hosts: r.hosts ?? [], nextCursor: r.nextCursor ?? null };
+      },
+
+      async remove(domainId: string, host: string) {
+        await send(`domains.hosts.remove ${host}`, 'DELETE', `domains/${seg('domainId', domainId)}/hosts/${seg('host', host)}`);
+      },
+    }),
   });
 }

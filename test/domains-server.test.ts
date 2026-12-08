@@ -132,7 +132,7 @@ describe('domains (server)', () => {
       await d.get('../admin', 'a/b.com');
       await d.add('shop', 'sites.merti.app', { isTarget: true, strict: true });
       await d.add('shop', 'tienda.cliente.com');
-      const page = await d.list({ siteId: 'shop', status: 'pending', search: '50%_off', wildcard: false, limit: 500, cursor: 'd_x' });
+      const page = await d.list({ siteId: 'shop', status: 'pending', search: '50%_off', domain: '*.Merti.store', wildcard: false, limit: 500, cursor: 'd_x' });
       expect(page).toEqual({ total: 1, domains: [dom('a.com')], nextCursor: 'd_a.com' });
       const ev = await d.events({ after: '40', limit: 200 });
       expect(ev.nextAfter).toBe('43');
@@ -143,7 +143,7 @@ describe('domains (server)', () => {
         'GET /v1/sites/..%2Fadmin/domains/a%2Fb.com',
         'POST /v1/sites/shop/domains',
         'POST /v1/sites/shop/domains',
-        'GET /v1/domains?siteId=shop&status=pending&search=50%25_off&wildcard=false&limit=500&cursor=d_x',
+        'GET /v1/domains?siteId=shop&status=pending&search=50%25_off&domain=*.Merti.store&wildcard=false&limit=500&cursor=d_x',
         'GET /v1/domains/events?after=40&limit=200',
       ]);
       expect(JSON.parse(e.seen[4]!.body)).toEqual({ domain: 'sites.merti.app', strict: true, isTarget: true });
@@ -152,6 +152,64 @@ describe('domains (server)', () => {
         await expect(d.get(site!, name!)).rejects.toBeInstanceOf(ZarpaConfigError);
       }
       expect(e.seen).toHaveLength(8);
+    } finally {
+      await e.close();
+    }
+  });
+
+  test('domains_hosts_register_list_and_forget_tenants', async () => {
+    const e = await engine((s) => {
+      if (s.method === 'DELETE') return [204, null];
+      if (s.method === 'POST') {
+        const names = (JSON.parse(s.body) as { names: string[] }).names;
+        return [200, { added: names.filter((n) => !n.startsWith('old')), existing: names.filter((n) => n.startsWith('old')) }];
+      }
+      return [200, { total: 2, hosts: [{ host: 'a.merti.store', source: 'api', $createdAt: 'x', lastSeen: '2026-12-08' }], nextCursor: 'a.merti.store' }];
+    });
+    try {
+      const d = domains(createServerClient(cfg(e.endpoint)));
+      const names = Array.from({ length: 150 }, (_, i) => (i === 3 ? 'old3.merti.store' : `t${i}.merti.store`));
+      const got = await d.hosts.add('dom 1', names);
+      expect(got.added).toHaveLength(149);
+      expect(got.existing).toEqual(['old3.merti.store']);
+      const page = await d.hosts.list('dom 1', { limit: 1, cursor: 'a' });
+      expect(page).toEqual({ total: 2, hosts: [{ host: 'a.merti.store', source: 'api', $createdAt: 'x', lastSeen: '2026-12-08' }], nextCursor: 'a.merti.store' });
+      await d.hosts.remove('dom 1', 'a.merti.store');
+      const posts = e.seen.filter((s) => s.method === 'POST');
+      expect(posts.map((s) => (JSON.parse(s.body) as { names: string[] }).names.length)).toEqual([100, 50]);
+      expect(posts[0]!.headers['x-appwrite-key']).toBe('zk_secret');
+      expect(e.seen.map((s) => `${s.method} ${s.url}`)).toEqual([
+        'POST /v1/domains/dom%201/hosts',
+        'POST /v1/domains/dom%201/hosts',
+        'GET /v1/domains/dom%201/hosts?limit=1&cursor=a',
+        'DELETE /v1/domains/dom%201/hosts/a.merti.store',
+      ]);
+      // A bad name is refused before any request.
+      const before = e.seen.length;
+      await expect(d.hosts.add('dom', ['a.merti.store', ''])).rejects.toBeInstanceOf(ZarpaConfigError);
+      expect(e.seen.length).toBe(before);
+    } finally {
+      await e.close();
+    }
+  });
+
+  test('domains_hosts_errors_are_typed', async () => {
+    let n = 0;
+    const e = await engine((s) => {
+      if (s.method !== 'POST') return undefined;
+      n += 1;
+      if (n === 1) return [409, { message: 'The wildcard is not verified yet.', code: 409, type: 'domain_not_verified' }];
+      if (n === 3) return [503, { message: 'Try again in a few seconds.', code: 503, type: 'general_server_error' }];
+      return [200, { added: (JSON.parse(s.body) as { names: string[] }).names, existing: [] }];
+    });
+    try {
+      const d = domains(createServerClient(cfg(e.endpoint)));
+      const first = (await d.hosts.add('w', ['a.m.store']).catch((x: unknown) => x)) as { status?: number; type?: string; message: string };
+      expect([first.status, first.type]).toEqual([409, 'domain_not_verified']);
+      const names = Array.from({ length: 120 }, (_, i) => `t${i}.m.store`);
+      const busy = (await d.hosts.add('w', names).catch((x: unknown) => x)) as { status?: number; message: string };
+      expect(busy.status).toBe(503);
+      expect(busy.message).toContain('names 1–100 were registered');
     } finally {
       await e.close();
     }

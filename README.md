@@ -279,12 +279,12 @@ Entries are roles (`any`, `users`, `user:<id>`, `team:<id>[/<role>]`, `member:<i
 
 ## Custom domains for multi-tenant apps (server)
 
-An app that serves many customers (a store builder, a SaaS with one domain per tenant) connects its customers' domains by API and finds the tenant of each request from its host. Both helpers are exported only from `@zarpa/sdk/server`; `domains` needs a project API key with `sites.read` and `sites.write`.
+An app that serves many customers (a store builder, a SaaS with one domain per tenant) connects its customers' domains by API and finds the tenant of each request from its host. Both helpers are exported only from `@zarpa/sdk/server`; `domains` needs a project API key with only `domains.write` (`domains.read` for read-only use). That key manages domains and nothing else: it can never deploy or delete a site.
 
 ```ts
 import { createServerClient, domains, readServerConfig, tenants } from '@zarpa/sdk/server';
 
-// A project API key with sites.read and sites.write (an app's server key cannot hold them).
+// A project API key with only domains.write (an app's server key cannot hold it).
 const api = domains(createServerClient(readServerConfig({ ...process.env, SERVER_API_KEY: process.env.DOMAINS_API_KEY })));
 
 // One customer connects tienda.cliente.com: show them `d.records`.
@@ -298,9 +298,11 @@ const results = await api.addMany(siteId, ['a.com', { domain: 'b.com', strict: t
 |---|---|
 | `domains(client).add(siteId, domain, { strict?, isTarget? })` | Connects one name (`*.tiendas.com` for a wildcard) and returns it with the DNS `records` to show the customer (and `alternativeRecords` for DNS providers that flatten or proxy CNAME records). |
 | `domains(client).addMany(siteId, items)` | Many names: 100 per request, one `{ domain, result, data, error }` per name in the order given (an answer for another name counts as `error`); `result` is `created`, `exists`, `invalid`, `limit` (plan limit) or `error`. A bad name does not stop the rest. If a whole request fails, it throws `DomainsBatchError` with the `results` of the names already sent. |
-| `domains(client).list({ siteId?, status?, search?, wildcard?, limit?, cursor? })` | One page (`limit` 1–500, 100 by default): `{ total, domains, nextCursor }`; pass `nextCursor` back as `cursor` until it is `null`. |
+| `domains(client).list({ siteId?, status?, search?, domain?, wildcard?, limit?, cursor? })` | One page (`limit` 1–500, 100 by default): `{ total, domains, nextCursor }`; pass `nextCursor` back as `cursor` until it is `null`. `domain` is exactly one name (any case, `*.tiendas.com` too): the way to find one domain among thousands; `search` matches part of a name (at most 100 characters). |
 | `domains(client).get / verify / remove(siteId, domain)` | Read one, check its DNS now (at most once a minute), disconnect it (immediate with a server key). |
 | `domains(client).events({ after?, limit? })` | What happened to the project's domains, oldest first, kept 30 days: `{ events: [{ $id, type, at, reason, domain }], nextAfter }`. Store the last `$id` and pass it as `after` next time. |
+| `domains(client).hosts.add(wildcardId, names)` | Registers tenant names under a verified wildcard (`tienda1.tiendas.com` under `*.tiendas.com`), 100 per request: `{ added, existing }`. A registered name is always served and never ages out; register each tenant when you create it. Errors keep the engine's `status` and `type`: `409` `domain_not_verified` until the wildcard verifies, `429` past the names your plan allows today, `503` while that wildcard's names are being updated (try again in a few seconds). |
+| `domains(client).hosts.list(wildcardId, { limit?, cursor? })` / `hosts.remove(wildcardId, host)` | The remembered names by name (`source` `api` or `learned`), and forgetting one when its tenant is deleted. |
 
 `strict: true` makes a name prove itself with its own record even when the site has a brand target; use it for a name that moves from one of your customers to another. `isTarget: true` marks a domain of yours (`sites.miapp.com`) as that brand target: your customers' domains on the same site may then point to it with one CNAME, so they see your brand and never have to change their DNS if you move.
 
@@ -329,7 +331,13 @@ else { /* r.tenant, r.host.kind is 'subdomain' or 'custom' */ }
 | `tenants.hostOf(request)` | The visitor's host from `Host`: lowercase, without port or trailing dot; `null` for an IP address or anything that is not a host name. On Zarpa the engine sets `Host` to the real host and replaces what the client sent; `X-Forwarded-Host` is never read, because a visitor could set it to another tenant's domain. Takes a `Request`, `Headers` or anything with `headers` (Node's `IncomingMessage` too). |
 | `tenants.createResolver({ appHosts, baseDomains?, lookup, ttlMs?, max? })` | Sorts each host into `app`, `subdomain` (one level under a base domain; `a.b.miapp.store` and the base domain itself count as `custom`: put the base in `appHosts` if your app answers there) or `custom`, and calls `lookup` for the last two. Answers, misses included, are kept `ttlMs` (60 s) for up to `max` (1 000) hosts; a `lookup` that throws is not kept, and requests for the same host at the same time share one lookup. `resolver.forget(host)` drops one host, a lookup in flight included (all without an argument). |
 
-`www.cliente.com` and `cliente.com` are two names: connect both if the customer uses both. With a wildcard (`*.miapp.store`), every store under it shares one certificate; the engine already keeps each store's cookies to its own host.
+`www.cliente.com` and `cliente.com` are two names: connect both if the customer uses both. With a wildcard (`*.miapp.store`), every store under it shares one certificate; the engine already keeps each store's cookies to its own host. Register each store's name with `hosts.add` when you create the store: a name Zarpa has never seen counts against the half of `wildcard_hosts_day` that strangers share, so a flood of random names cannot hold your new stores back.
+
+```ts
+const [wildcard] = (await api.list({ domain: '*.miapp.store' })).domains;
+await api.hosts.add(wildcard.$id, ['tienda1.miapp.store']);   // on store creation
+await api.hosts.remove(wildcard.$id, 'tienda1.miapp.store');  // on store deletion
+```
 
 ## Rooms
 
