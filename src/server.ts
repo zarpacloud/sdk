@@ -42,6 +42,26 @@ export type {
   ListOptions as DomainListOptions,
   WildcardHost,
 } from './domains-server.js';
+export { messaging, e164, RetryBatchError, RETRY_MAX as MESSAGING_RETRY_MAX } from './messaging-server.js';
+export type {
+  Message,
+  MessageChannel,
+  MessageRecipient,
+  MessagingApi,
+  MessagingSettings,
+  MessagingSettingsInput,
+  ResendResult,
+  RetryFilter,
+  RetryReport,
+  RetryResult,
+  SkippedRecipient,
+  SmsInput,
+  SuppressionExplained,
+  TextChannelSettings,
+  WhatsappInput,
+} from './messaging-server.js';
+export { privacyAdmin } from './privacy-server.js';
+export type { Erasure, ErasureCheck, ErasureSummary, PendingUser, PrivacyAdminApi } from './privacy-server.js';
 export { tenants } from './tenants.js';
 export type { HostInput, Resolved, ResolverOptions, TenantHost, TenantResolver } from './tenants.js';
 
