@@ -27,8 +27,8 @@ It adds these things and wraps nothing else:
 The package is not on npm yet. Until it is, build a tarball from this repository and install that file:
 
 ```sh
-npm pack                                   # in this repository: writes zarpa-sdk-0.1.0.tgz
-npm install /path/to/zarpa-sdk-0.1.0.tgz appwrite@29.3.1
+npm pack                                   # in this repository: writes zarpa-sdk-0.2.0.tgz
+npm install /path/to/zarpa-sdk-0.2.0.tgz appwrite@29.3.1
 ```
 
 Once it is published:
@@ -560,7 +560,7 @@ Node 20 or later. From a clone of this repository:
 npm install
 npm run check      # type-check, then every unit test (vitest)
 npm run build      # dist/
-npm pack           # builds, then checks the export map (scripts/verify-exports.mjs) and writes zarpa-sdk-0.1.0.tgz
+npm pack           # builds, then checks the export map (scripts/verify-exports.mjs) and writes zarpa-sdk-0.2.0.tgz
 ```
 
 `npm run pack-smoke` goes further: it packs, installs the tarball in a temporary folder, type-checks Next.js- and Vite-style fixtures and imports both entries.

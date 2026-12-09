@@ -1,6 +1,6 @@
 {
   "name": "@zarpa/sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript helpers for Zarpa projects over the official appwrite and node-appwrite SDKs: config, clients, typed collections, OAuth, file links, permissions, rooms, video playback and error fixes",
   "license": "MIT",
   "keywords": [
