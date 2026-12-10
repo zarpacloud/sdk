@@ -105,4 +105,10 @@ export function tokenUrl(target: FileTargetLike, opts: TokenUrlOptions): string 
   return url.toString();
 }
 
-export const files = Object.freeze({ tokenUrl });
+/** Browser-safe file link helpers. */
+export interface FilesApi {
+  /** See {@link tokenUrl}. */
+  tokenUrl(target: FileTargetLike, opts: TokenUrlOptions): string;
+}
+
+export const files: Readonly<FilesApi> = Object.freeze({ tokenUrl });

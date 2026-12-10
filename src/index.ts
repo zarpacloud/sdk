@@ -1,11 +1,22 @@
 // Browser-safe entry. Nothing reachable from here may touch server keys or
 // node-appwrite; server helpers live in "@zarpa/sdk/server".
-import { Account, Client, Databases, Storage } from 'appwrite';
+// The Zarpa API speaks the Appwrite protocol, so the clients below are the
+// Appwrite web SDK's, bundled into dist at build time: apps install only
+// "@zarpa/sdk". They send the X-Appwrite-* headers the engine accepts.
+import { Account, AppwriteException as ZarpaException, Client, Databases, Functions, Storage, Teams } from 'appwrite';
 import { ZarpaConfigError } from './errors.js';
 import { checkClientKey, CLIENT_KEY_HEADER, normalizeEndpoint, type ZarpaPublicConfig } from './config.js';
 
+export { Account, Client, Databases, Functions, Storage, Teams, ZarpaException };
 export { ID, Permission, Query, Role } from 'appwrite';
 export type { Models } from 'appwrite';
+/**
+ * @deprecated Use {@link ZarpaException}. Kept so apps moving from the
+ * Appwrite SDK keep compiling; it is the same class.
+ */
+export const AppwriteException = ZarpaException;
+/** @deprecated Use {@link ZarpaException}. */
+export type AppwriteException = ZarpaException;
 export { readPublicConfig, normalizeEndpoint, PUBLIC_ENV, CLIENT_KEY_HEADER } from './config.js';
 export { applyClientKey } from './client-key.js';
 export type { HeadersClientLike } from './client-key.js';
@@ -76,7 +87,7 @@ export interface ZarpaBrowserClient {
 }
 
 /**
- * Appwrite web client for the configured project. Uses the visitor's
+ * Zarpa web client for the configured project. Uses the visitor's
  * session, never a secret key; sends the publishable key
  * (`X-Zarpa-Client-Key`) when the config has one.
  */

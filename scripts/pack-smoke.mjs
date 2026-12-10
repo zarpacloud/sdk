@@ -1,10 +1,11 @@
 // Smoke test of the packed tarball as an app would install it: `npm pack`,
-// install the tarball with the peer SDKs into a temp dir, type-check a
+// install only the tarball (plus the TypeScript compiler for the checks) into
+// a temp dir, prove neither appwrite nor node-appwrite got installed, type-check a
 // Next.js-style and a Vite-style TypeScript fixture against it, and import
 // both entries from Node. The fixtures only mimic each tool's tsconfig;
 // next and vite themselves are not installed. The temp dir is always removed.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,8 +44,16 @@ function write(path, content) {
 }
 
 // Uses every entry and the newer helpers, so a missing export or type fails the check.
-const USAGE = `import { collection, createBrowserClient, fixOf, readPublicConfig, videos, type Fix, type FixKind } from '@zarpa/sdk';
-import { createServerClient, files, readServerConfig, rooms } from '@zarpa/sdk/server';
+const USAGE = `import { Client, collection, createBrowserClient, Databases, fixOf, Functions, ID, Query, readPublicConfig, videos, ZarpaException, type Fix, type FixKind, type Models } from '@zarpa/sdk';
+import { createServerClient, files, readServerConfig, rooms, Users, Messaging, Tokens, Client as ServerClient, ZarpaException as ServerException } from '@zarpa/sdk/server';
+
+const own = new Client().setEndpoint('https://api.example.com/v1').setProject('p1');
+export const list: Promise<Models.DocumentList<Models.Document>> = new Databases(own).listDocuments({ databaseId: 'main', collectionId: 'posts', queries: [Query.limit(20)] });
+export const newId: string = ID.unique();
+export const fns = new Functions(own);
+export const isEngineError = (e: unknown): e is ZarpaException => e instanceof ZarpaException || e instanceof ServerException;
+const admin = new ServerClient().setEndpoint('https://api.example.com/v1').setProject('p1').setKey('standard_x');
+export const admins = [new Users(admin), new Messaging(admin), new Tokens(admin)] as const;
 
 const cfg = readPublicConfig({ NEXT_PUBLIC_ZARPA_ENDPOINT: 'https://api.example.com/v1', NEXT_PUBLIC_ZARPA_PROJECT: 'p1', NEXT_PUBLIC_ZARPA_DATABASE: 'main' });
 const { client, databases, account } = createBrowserClient(cfg);
@@ -65,14 +74,22 @@ try {
   const [{ filename }] = JSON.parse(packed.stdout.slice(packed.stdout.indexOf('[')));
   const tarball = join(tmp, filename);
 
-  // 2. Install it with the peer SDKs at the versions the package is tested with.
+  // 2. Install only the tarball (TypeScript and Node types are just for the checks below).
   const app = join(tmp, 'app');
   write(join(app, 'package.json'), { name: 'zarpa-pack-smoke', private: true, type: 'module' });
-  const install = run('npm install tarball + peers', 'npm', [
+  const install = run('npm install tarball alone', 'npm', [
     'install', '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-offline', '--loglevel=error',
-    tarball, `appwrite@${dev.appwrite}`, `node-appwrite@${dev['node-appwrite']}`, `typescript@${dev.typescript}`, `@types/node@${dev['@types/node']}`,
+    tarball, `typescript@${dev.typescript}`, `@types/node@${dev['@types/node']}`,
   ], { cwd: app });
   if (install.status !== 0) throw new Error('install failed');
+  for (const name of ['appwrite', 'node-appwrite']) {
+    if (existsSync(join(app, 'node_modules', name))) {
+      failed = true;
+      console.error(`FAIL ${name} was installed with the tarball`);
+    } else {
+      console.log(`ok   ${name} not installed`);
+    }
+  }
 
   // 3. Type-check a Next.js-style fixture (bundler resolution, DOM + Node types, react-server condition).
   write(join(app, 'next', 'package.json'), { name: 'next-fixture', private: true });
@@ -104,6 +121,11 @@ try {
   const node = (label, conditions, code, expectOk = true) =>
     run(label, process.execPath, [...conditions, '--input-type=module', '-e', code], { cwd: app, expectOk });
   node('node: import "@zarpa/sdk"', [], `const m = await import('@zarpa/sdk'); if (typeof m.videos.playerUrl !== 'function' || typeof m.fixOf !== 'function' || typeof m.readPublicConfig !== 'function') process.exit(1);`);
+  node('node: construct clients from both entries', [], `const b = await import('@zarpa/sdk'); const s = await import('@zarpa/sdk/server');
+    const c = new b.Client().setEndpoint('https://api.example.com/v1').setProject('p1'); new b.Databases(c); if (b.ID.unique().length !== 20 || typeof b.Query.equal('a', 'x') !== 'string') process.exit(1);
+    const { client, databases, account } = b.createBrowserClient({ endpoint: 'https://api.example.com/v1', projectId: 'p1', databaseId: 'main' }); if (!client || !databases || !account) process.exit(1);
+    const k = new s.Client().setEndpoint('https://api.example.com/v1').setProject('p1').setKey('standard_x'); new s.Users(k); new s.Messaging(k);
+    if (k.headers['X-Appwrite-Key'] !== 'standard_x' || b.AppwriteException !== b.ZarpaException || s.AppwriteException !== s.ZarpaException) process.exit(1);`);
   node('node: import "@zarpa/sdk/server"', [], `const m = await import('@zarpa/sdk/server'); if (typeof m.createServerClient !== 'function' || typeof m.userFromJwt !== 'function') process.exit(1);`);
   node('node --conditions=react-server: import both entries', ['--conditions=react-server'], `const b = await import('@zarpa/sdk'); const s = await import('@zarpa/sdk/server'); if (typeof b.videos.attachJwt !== 'function' || typeof s.createServerClient !== 'function') process.exit(1);`);
   node('node --conditions=browser: "@zarpa/sdk/server" refuses to load', ['--conditions=browser'], `await import('@zarpa/sdk/server');`, false);
