@@ -2,9 +2,9 @@
 
 ## What it is
 
-Thin TypeScript helpers over the official `appwrite` and `node-appwrite` SDKs, configured for a [Zarpa](https://github.com/zarpacloud) endpoint. Zarpa templates use it; any app on a Zarpa project can too.
+The TypeScript SDK for [Zarpa](https://github.com/zarpacloud): the clients for the Zarpa API (`Client`, `Account`, `Databases`, `Storage`, `Teams`, `Functions`, `Users`, `Messaging`, …) plus helpers configured for a Zarpa project. Zarpa templates use it; any app on a Zarpa project can too. One package, nothing else to install.
 
-It adds these things and wraps nothing else:
+On top of the clients it adds:
 
 - config readers for the variables `zarpa init` writes to `.env.local`, including the publishable key;
 - browser, server, session and guest clients built from that config;
@@ -25,12 +25,28 @@ It adds these things and wraps nothing else:
 ### Install
 
 ```sh
-npm install @zarpa/sdk appwrite@29.3.1
-npm install node-appwrite@32.1.0   # only if you use "@zarpa/sdk/server"
+npm install @zarpa/sdk
 ```
 
-The same works with pnpm, Bun and Yarn. The package has no install scripts, so
-it installs unchanged under npm 12's default `allowScripts` setting.
+That is the only install: the browser entry (`@zarpa/sdk`) and the server entry (`@zarpa/sdk/server`) ship their clients and types inside the package. The same works with pnpm, Bun and Yarn. The package has no install scripts, so it installs unchanged under npm 12's default `allowScripts` setting.
+
+### Clients
+
+Both entries export the Zarpa API clients and builders. Build them yourself or take them ready-made from `createBrowserClient` / `createServerClient`:
+
+| Export | `@zarpa/sdk` | `@zarpa/sdk/server` |
+| --- | --- | --- |
+| `Client`, `Account`, `Databases`, `Storage`, `Teams`, `Functions` | yes | yes (server flavor, takes a key) |
+| `Users`, `Messaging`, `Tokens`, `InputFile` | | yes |
+| `ID`, `Query`, `Permission`, `Role`, `Models` (types) | yes | yes |
+| `ZarpaException` (the error every client call throws: `code`, `type`, `response`) | yes | yes |
+
+```ts
+import { Client, Databases, ID, Query } from '@zarpa/sdk';
+
+const client = new Client().setEndpoint('https://api.zarpa.run/v1').setProject('<projectId>');
+const posts = await new Databases(client).listDocuments({ databaseId: 'main', collectionId: 'posts', queries: [Query.limit(20)] });
+```
 
 ### Environment
 
@@ -58,14 +74,14 @@ When `NEXT_PUBLIC_ZARPA_CLIENT_KEY` is set, `readPublicConfig` returns it as `cl
 | `rooms.join` | `key=` on the WebSocket handshake (read from the client's headers) |
 | `auth.oauthUrl` | `key=` on the OAuth2 start URL |
 | `createGuestClient`, `userFromJwt`, `createSessionClient` (server) | header |
-| `applyClientKey(client, cfg)` | header on any `appwrite` / `node-appwrite` client you build yourself |
+| `applyClientKey(client, cfg)` | header on any `Client` you build yourself |
 | `createServerClient` | not sent: secret-key requests never need it, and it would spend the app's per-key rate limit on backend work |
 
 Once the project turns `requireClientKey` on, a guest or user request without a valid publishable key gets `401 general_client_key_required`. That includes server-side rendering: an SSR page that reads as a visitor or as the signed-in user must use the guest client, `createSessionClient` or `applyClientKey`. File `view`/`download`/`preview` reads, OAuth2 callbacks and secret-key requests are exempt.
 
 Secret keys are refused wherever the SDK expects a publishable one, with a message that says to rotate the key and never with the value: `readPublicConfig` (a `zk_`, `zfx_` or `zat_` value in `NEXT_PUBLIC_ZARPA_CLIENT_KEY`), `createBrowserClient`, `createGuestClient`, `createSessionClient`, `applyClientKey`, `rooms.join` and `auth.oauthUrl` (a secret in the client's `X-Zarpa-Client-Key` header). The reverse mistake is refused too: `readServerConfig` refuses a `zpk_` value in `SERVER_API_KEY`.
 
-**Not covered:** the Appwrite web SDK's own realtime (`client.subscribe`) builds its WebSocket URL itself and cannot carry `key=`. With `requireClientKey` on, its handshake is refused; rooms (`rooms.join`) are not affected.
+**Not covered:** the web `Client`'s own realtime (`client.subscribe`) builds its WebSocket URL itself and cannot carry `key=`. With `requireClientKey` on, its handshake is refused; rooms (`rooms.join`) are not affected.
 
 ### Browser
 
@@ -123,7 +139,7 @@ The API key never reaches the browser:
 - Bundlers that build for the browser resolve `"@zarpa/sdk/server"` to a guard module that imports `server-only` and then throws, so server code never lands in a client bundle. Next.js's webpack build reports that import from client code as an error. With Turbopack and other bundlers, the guard throws when the client chunk loads.
 - `readServerConfig` refuses to run when `NEXT_PUBLIC_SERVER_API_KEY` or `NEXT_PUBLIC_ZARPA_API_KEY` is set, because Next.js would ship it to every visitor.
 - `createServerClient` throws when `window` exists.
-- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result). It has no raw client: only `databases.getDocument`/`listDocuments` (writes reject without a request; `collection()` works for reads) and `storage.getFile`/`getFileView`/`getFileDownload`/`fileViewUrl`/`fileDownloadUrl`. Every request is built at send time from an allowlist of five headers (`accept`, `x-appwrite-project`, `x-appwrite-response-format`, the publishable key's `x-zarpa-client-key` and the app identity's `x-zarpa-app`, neither of which is a credential), so no key, JWT, session, impersonation, cookie, `X-Fallback-Cookies` or `Authorization` header can ever be sent. Its endpoint and project are fixed when it is created, redirects are never followed, and the returned objects are frozen. A cached guest client therefore cannot become authenticated.
+- `createGuestClient` refuses a config with `apiKey` (such as the `readServerConfig` result). It has no raw client: only `databases.getDocument`/`listDocuments` (writes reject without a request; `collection()` works for reads) and `storage.getFile`/`getFileView`/`getFileDownload`/`fileViewUrl`/`fileDownloadUrl`. Every request is built at send time from an allowlist of five headers (`accept`, the project and response-format headers, the publishable key's `x-zarpa-client-key` and the app identity's `x-zarpa-app`, neither of which is a credential), so no key, JWT, session, impersonation, cookie, `X-Fallback-Cookies` or `Authorization` header can ever be sent. Its endpoint and project are fixed when it is created, redirects are never followed, and the returned objects are frozen. A cached guest client therefore cannot become authenticated.
 - `createSessionClient` refuses a config with `apiKey`: a user request must never carry the key. Its result is frozen.
 - `createServerClient`'s result is frozen.
 - `createBrowserClient`, `createServerClient`, `createGuestClient` and `userFromJwt` check the endpoint again (https unless loopback), even for a hand-built config.
@@ -131,7 +147,7 @@ The API key never reaches the browser:
 
 **Apps with a server on Zarpa.** The engine sets `ZARPA_APP_IDENTITY` in the app's environment. When it is set, `createServerClient`, `createSessionClient`, `createGuestClient` and `userFromJwt` send it as `x-zarpa-app`, so the engine knows the calls are the app's own and does not count all its visitors as one address against the per-address traffic limits. It grants nothing: each request keeps its own key, session, JWT or guest role. It is read only in the server entry, never in browser builds. With another client, send it yourself: `client.addHeader('x-zarpa-app', process.env.ZARPA_APP_IDENTITY)`.
 
-`"@zarpa/sdk/server"` needs the Node.js runtime: `node-appwrite` does not run on the Edge runtime, and Edge builds resolve the browser guard. Test files that import it should use Vitest's `node` environment: a browser-like environment may resolve the guard instead.
+`"@zarpa/sdk/server"` needs the Node.js runtime: its clients do not run on the Edge runtime, and Edge builds resolve the browser guard. Test files that import it should use Vitest's `node` environment: a browser-like environment may resolve the guard instead.
 
 ### Typed collections
 
@@ -153,13 +169,13 @@ Neither returns a partial list silently. When more than `max` documents match, `
 
 `T` is not validated at runtime; keep it in sync with the collection's attributes in `zarpa.json`.
 
-The Zarpa engine serves the Appwrite `Databases` document routes, which `appwrite` marks `@deprecated` in favor of `TablesDB`. Editors may show those calls struck through. A `TablesDB`-shaped helper will follow when the engine serves those routes.
+The Zarpa API serves the `Databases` document routes, which the client marks `@deprecated` in favor of `TablesDB`. Editors may show those calls struck through. A `TablesDB`-shaped helper will follow when the Zarpa API serves those routes.
 
-`ID`, `Query`, `Permission`, `Role` and `Models` are re-exported from `appwrite`.
+`ID`, `Query`, `Permission`, `Role` and `Models` come from the same package.
 
 ### Sign in with Google, GitHub or Microsoft (OAuth2)
 
-The engine serves Appwrite's OAuth2 routes for Google, GitHub and Microsoft (others answer `501`). Use the **token flow**: it needs no cookie at all, so it works across domains, in apps and from a server. The engine validates its callback with a server-signed state, lets each flow complete once, and sends the browser to your `success` URL with `?userId=&secret=&state=`; the secret is good once, for 60 seconds.
+The Zarpa API serves OAuth2 routes for Google, GitHub and Microsoft (others answer `501`). Use the **token flow**: it needs no cookie at all, so it works across domains, in apps and from a server. The engine validates its callback with a server-signed state, lets each flow complete once, and sends the browser to your `success` URL with `?userId=&secret=&state=`; the secret is good once, for 60 seconds.
 
 That return URL is a bearer: someone could finish a sign-in with their own provider account and send the URL to a victim, whose app would then sign the victim in to the attacker's account (login CSRF). So keep your own random `state` for every sign-in and exchange the secret only when the state that comes back is the one you kept. `auth.oauthUrl` makes the state; `auth.completeOAuth` checks it before anything else.
 
@@ -192,9 +208,9 @@ try {
 | `auth.completeOAuth(account, returned, { state })` | The kept `state` must be 16 to 256 printable ASCII characters. `returned` is the return page's URL, its `location.search` or its `URLSearchParams`. Refuses a return whose state is not the one kept (`ZarpaError`, type `oauth_state_mismatch`, no request), turns an engine refusal (`?error=`) into a `ZarpaError` with its `status` and `type` (`project_provider_disabled`, `user_oauth2_unauthorized`, …), then calls `account.createSession({ userId, secret })` and returns the session. Errors never contain the secret. |
 | `auth.checkOAuthState(expected, received)` | The comparison `completeOAuth` uses (length and content, not short-circuiting), for apps that exchange the secret themselves. |
 
-**From a server (SSR).** Start: generate the URL in a route handler, keep `state` in an `HttpOnly` cookie of your app (or the server session) and redirect to `url`. Finish: in the `success` route call `auth.completeOAuth(new Account(new Client().setEndpoint(…).setProject(…)), request.url, { state: cookieState })` with a `node-appwrite` client without a key; set the returned session's `secret` as your session cookie and use `createSessionClient` from then on.
+**From a server (SSR).** Start: generate the URL in a route handler, keep `state` in an `HttpOnly` cookie of your app (or the server session) and redirect to `url`. Finish: in the `success` route call `auth.completeOAuth(new Account(new Client().setEndpoint(…).setProject(…)), request.url, { state: cookieState })` with a `@zarpa/sdk/server` client without a key; set the returned session's `secret` as your session cookie and use `createSessionClient` from then on.
 
-Linking follows Appwrite (owner decision): a provider sign-in whose verified email matches an existing user signs in to that user. See the engine's console API docs for the pre-registration risk this implies. Provider access and refresh tokens are never stored (`providerAccessToken` is always `""`).
+Linking (owner decision): a provider sign-in whose verified email matches an existing user signs in to that user. See the engine's console API docs for the pre-registration risk this implies. Provider access and refresh tokens are never stored (`providerAccessToken` is always `""`).
 
 ### File links
 
@@ -202,15 +218,14 @@ Two ways to let someone open one private file without a session. Both are bearer
 
 | | File token | Signed URL |
 | --- | --- | --- |
-| Created with | `node-appwrite` `Tokens.createFileToken` (key with `tokens.write`) | `files.signedUrl` (server, key with `tokens.write`) |
+| Created with | `Tokens.createFileToken` from `@zarpa/sdk/server` (key with `tokens.write`) | `files.signedUrl` (server, key with `tokens.write`) |
 | Stored | one row per token (list, change expiry, delete) | nothing |
 | Expiry | optional, any future date | 60 s to 7 days |
 | Revoke | delete that token | `files.revokeSignedUrls`: every signed link of the file at once |
 
 ```ts
 // Server: create a token, hand its secret to the page.
-import { Tokens } from 'node-appwrite';
-import { createServerClient, files, readServerConfig } from '@zarpa/sdk/server';
+import { createServerClient, files, readServerConfig, Tokens } from '@zarpa/sdk/server';
 
 const { client } = createServerClient(readServerConfig(process.env));
 const token = await new Tokens(client).createFileToken({ bucketId: 'invoices', fileId, expire: inOneDay });
@@ -270,7 +285,7 @@ await rules.get({ databaseId: 'shop', collectionId: 'customers' }); // { phone: 
 
 | Call | What it does |
 | --- | --- |
-| `access(client).set(target, { <attribute>: { read?, write? } })` | One `PUT /v1/zarpa/databases/<db>/collections/<c>/attributes/<key>/access` per attribute, in order. Each rule replaces that attribute's whole rule, so `read` and `write` are both required: `null` means inherit (as in Appwrite), `[]` server keys only. A missing list or an unknown field (`raed`) is refused before the first request, never turned into "inherit". Not atomic: when one fails, the error names it and the ones already set. |
+| `access(client).set(target, { <attribute>: { read?, write? } })` | One `PUT /v1/zarpa/databases/<db>/collections/<c>/attributes/<key>/access` per attribute, in order. Each rule replaces that attribute's whole rule, so `read` and `write` are both required: `null` means inherit, `[]` server keys only. A missing list or an unknown field (`raed`) is refused before the first request, never turned into "inherit". Not atomic: when one fails, the error names it and the ones already set. |
 | `access(client).get(target)` | Every attribute's rule (`GET …/access`). |
 | `target` | `{ databaseId, collectionId }`, or `{ databaseId, tableId }` for the tablesDB routes. |
 | `access.updaters` / `access.deleters` | The per-row tokens `$update` / `$delete`: whoever may update / delete that row. They work in reads and writes, but never let a caller query the attribute. |
@@ -363,7 +378,7 @@ const data = await privacy.exportData(client); // every page joined: profile, se
 | `privacy.restoreAccount(config, { email, password })` | Takes back a deletion during the grace period. Needs no session (pass `readPublicConfig(...)`) and opens none: sign in afterwards. |
 | `privacy.isDeletionPending(err)` | True for the sign-in error of an account that waits to be deleted: offer `restoreAccount`. |
 
-The Appwrite SDKs have no method for this: use `privacy.deleteAccount`. From any other SDK or language, send the request yourself with the user's session; it gets the same grace period:
+The clients have no method for this: use `privacy.deleteAccount`. From any other language, send the request yourself with the user's session; it gets the same grace period:
 
 ```http
 DELETE /v1/account
@@ -453,7 +468,7 @@ await room.leave();
 
 | Call | What it does |
 | --- | --- |
-| `rooms.join<M, S>(client, roomId, { meta?, WebSocket?, timeoutMs?, maxQueue?, connection? })` | Joins and resolves with the members and the state. `client` is any `appwrite` / `node-appwrite` `Client` (or `{ config: { endpoint, project, jwt?, session? } }`). |
+| `rooms.join<M, S>(client, roomId, { meta?, WebSocket?, timeoutMs?, maxQueue?, connection? })` | Joins and resolves with the members and the state. `client` is any `Client` from either entry (or `{ config: { endpoint, project, jwt?, session? } }`). |
 | `room.send(message, { to?, echo?, volatile? })` | To every other member, to one member (`to`), or to yourself too (`echo`). Resolves on the engine's ack; a volatile send resolves at once. |
 | `room.track(meta)` | Replaces your presence `meta` (at most 1 KiB). |
 | `room.setState(patch, { ifVersion? })` / `room.deleteState(keys, { ifVersion? })` | Resolve with the new version. State is last-writer-wins per key; `ifVersion` makes the change compare-and-set. |
@@ -463,7 +478,7 @@ await room.leave();
 
 Errors are `ZarpaRoomError` with the engine's `code`: `1003` malformed, `1013` room busy (retry), `4403` not allowed (or a resume secret that is not yours), `4405` state written by the server only (`stateWriters: "server"`; `canWriteState` turns false), `4412` join the room first (the room ends for this client), `4404` no rule or no such member, `4409` state conflict (with `version`), `4413` too large, `4429` room full or rate exceeded. The SDK's own codes are negative (`RoomErrorCode`): `TIMEOUT` (no answer in 10 s), `DISCONNECTED` (the connection dropped while the call was in flight; it may or may not have been applied), `QUEUE_FULL`, `LEFT`. A policy close (1008: session ended, plan without rooms, flood) rejects with code `1008` and the engine's reason.
 
-**Connection.** Rooms joined with the same endpoint, project and credential share one WebSocket at `<endpoint>/zarpa/rooms/ws?project=…` (`&jwt=…` with `client.setJWT`, `&key=…` when the client carries a publishable key). A signed-in browser sends its session (`config.session`, else the `cookieFallback` entry, like the Appwrite SDK) right after `connected` and before any join; the engine refuses a switch to another user while the socket is in a room, so a new join with a different credential gets its own socket. Each socket is pinned to the user the engine reported on its first connection: if a reconnect comes back as another user or as a guest (the app signed out, or switched users, while the socket was down), every room on it ends with `status('left', 'user-changed')` or `status('left', 'signed-out')` instead of re-joining. No join, resume secret or old presence `meta` is sent, and queued calls reject with `LEFT`. A refreshed JWT for the same user keeps resuming. Pass `{ connection: 'bot-2' }` to force a separate socket (several guest bots in one process). Node 22+, Bun and browsers have a global `WebSocket`; on older Node pass `{ WebSocket }` from the `ws` package, or `rooms.join` throws `ZarpaConfigError`.
+**Connection.** Rooms joined with the same endpoint, project and credential share one WebSocket at `<endpoint>/zarpa/rooms/ws?project=…` (`&jwt=…` with `client.setJWT`, `&key=…` when the client carries a publishable key). A signed-in browser sends its session (`config.session`, else the `cookieFallback` entry, like the web `Client`) right after `connected` and before any join; the engine refuses a switch to another user while the socket is in a room, so a new join with a different credential gets its own socket. Each socket is pinned to the user the engine reported on its first connection: if a reconnect comes back as another user or as a guest (the app signed out, or switched users, while the socket was down), every room on it ends with `status('left', 'user-changed')` or `status('left', 'signed-out')` instead of re-joining. No join, resume secret or old presence `meta` is sent, and queued calls reject with `LEFT`. A refreshed JWT for the same user keeps resuming. Pass `{ connection: 'bot-2' }` to force a separate socket (several guest bots in one process). Node 22+, Bun and browsers have a global `WebSocket`; on older Node pass `{ WebSocket }` from the `ws` package, or `rooms.join` throws `ZarpaConfigError`.
 
 **Reconnecting.** After a drop (any close but 1008) the SDK reconnects with backoff 1 s, 2 s, 5 s, 10 s, then every 30 s (±20 % jitter), emits `status('reconnecting')`, re-joins every room with its last `meta`, and emits `status('connected')`. Inside the rule's grace window (`graceSeconds`, 30 s by default) the re-join resumes the same member: same `memberId`, and the others see a presence update instead of a leave and a join. The resume secret rotates on every join; the SDK keeps only the newest, in memory, and never writes it to storage. After the window the engine answers with a new member. Members and state are replaced from the engine's snapshot, and listeners get one `presence` and one `state` event (`by: 'resync'`) for what changed. Calls made while offline wait in a queue (256 by default, `maxQueue`) and go out after the re-join; their timeout starts when they are sent. Messages sent while you were away are not replayed: after `status('connected')`, re-read anything else the page shows and re-seed state you own.
 
@@ -507,11 +522,11 @@ try {
 }
 ```
 
-A fix is `{ id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter? }`. `kind` is one of `run`, `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after` and `relogin`. `fixOf` takes an `AppwriteException` from `appwrite` or `node-appwrite` (matched by shape, so a second copy of the SDK works too), any object with the raw `response`, or a `ZarpaError` that wraps one. A fix that does not match that shape exactly is `null`, never half a fix; unknown fields are dropped. Content that is unsafe to act on is dropped and the rest kept: a `url` that is not on the exact origin of `endpoint` or `consoleUrl` (with neither, no URL is kept; plain http only on localhost), a `file` that is not a relative path inside the project, a `command` that is not a plain `zarpa …` command. Show `command` to the person; never run it unseen.
+A fix is `{ id, kind, summary, command?, file?, names?, url?, approvalId?, retryAfter? }`. `kind` is one of `run`, `edit_file`, `set_variable`, `wait_approval`, `console`, `upgrade_plan`, `retry_after` and `relogin`. `fixOf` takes a `ZarpaException` from either entry (matched by shape, so an error from another client works too), any object with the raw `response`, or a `ZarpaError` that wraps one. A fix that does not match that shape exactly is `null`, never half a fix; unknown fields are dropped. Content that is unsafe to act on is dropped and the rest kept: a `url` that is not on the exact origin of `endpoint` or `consoleUrl` (with neither, no URL is kept; plain http only on localhost), a `file` that is not a relative path inside the project, a `command` that is not a plain `zarpa …` command. Show `command` to the person; never run it unseen.
 
 ### Videos
 
-Videos are the Appwrite videos API (`appwrite` / `node-appwrite`); the SDK adds three helpers for playing them, all browser-safe.
+Videos are served by the Zarpa API's videos routes; the SDK adds three helpers for playing them, all browser-safe.
 
 ```ts
 import { videos } from '@zarpa/sdk';
@@ -538,7 +553,7 @@ keeper.dispose();
 
 - `playerUrl` options: `start` (seconds, `90`, `1m30s` or `1:02:03`), `autoplay`, `muted`, `loop`, `controls` (on by default), `color` (3 or 6 hex digits), `jwt`. Anything else in those fields is refused with `ZarpaConfigError`. Browsers autoplay only muted videos.
 - A JWT in a link or an embed lets whoever holds it play as that user until it expires. `embedHtml` with a `jwt` puts it in the page's HTML: everyone who sees the page gets it. Embed public videos that way; for a private video, build the URL in the viewer's own browser with their own JWT.
-- `attachJwt(player, account, { refreshMs?, onError?, origins? })` sends `X-Appwrite-JWT` through hls.js `config.xhrSetup` (chained after yours), a Shaka request filter, or `player.setHeader`. With hls.js and Shaka the JWT goes only to `origins` (for Shaka, every URI of a request, retries and fallbacks included, must be one of them) (default: the origin of the account's client endpoint), never to a CDN, ad or analytics host the player also fetches; a player with only `setHeader` cannot tell hosts apart, so use it only with a player that fetches from the engine alone. `refreshMs` goes from 10 000 to 840 000 (default 600 000). A failed refresh keeps the previous JWT, calls `onError` and tries again at the next tick. `dispose()` stops refreshing and removes the hook. Attach before loading the source.
+- `attachJwt(player, account, { refreshMs?, onError?, origins? })` sends the user's JWT header through hls.js `config.xhrSetup` (chained after yours), a Shaka request filter, or `player.setHeader`. With hls.js and Shaka the JWT goes only to `origins` (for Shaka, every URI of a request, retries and fallbacks included, must be one of them) (default: the origin of the account's client endpoint), never to a CDN, ad or analytics host the player also fetches; a player with only `setHeader` cannot tell hosts apart, so use it only with a player that fetches from the engine alone. `refreshMs` goes from 10 000 to 840 000 (default 600 000). A failed refresh keeps the previous JWT, calls `onError` and tries again at the next tick. `dispose()` stops refreshing and removes the hook. Attach before loading the source.
 
 ### Coming later
 
@@ -554,16 +569,22 @@ Node 20 or later. From a clone of this repository:
 npm install
 npm run check      # type-check, then every unit test (vitest)
 npm run build      # dist/
-npm pack           # builds, then checks the export map (scripts/verify-exports.mjs) and writes zarpa-sdk-0.2.0.tgz
+npm pack           # builds, then checks the export map (scripts/verify-exports.mjs) and writes zarpa-sdk-0.3.0.tgz
 ```
 
-`npm run pack-smoke` goes further: it packs, installs the tarball in a temporary folder, type-checks Next.js- and Vite-style fixtures and imports both entries.
+`npm run pack-smoke` goes further: it packs, installs only the tarball in a temporary folder, type-checks Next.js- and Vite-style fixtures and imports both entries.
+
+`npm run build` bundles the clients into `dist/` (esbuild for the code, rollup-plugin-dts for the types) and writes [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) with the licenses of the bundled packages.
 
 `test/live.test.ts` runs against a real engine when `ZARPA_LIVE_ENDPOINT`, `ZARPA_LIVE_PROJECT`, `ZARPA_LIVE_DATABASE` and `ZARPA_LIVE_API_KEY` are set. `ZARPA_LIVE_COLLECTION`, `ZARPA_LIVE_DEMO_EMAIL`/`ZARPA_LIVE_DEMO_PASSWORD` and `ZARPA_LIVE_ROOM_RULE` (a room id; the test creates a guest rule for it with the key and deletes it after) turn on the optional cases. The newer helpers have their own switches: `ZARPA_LIVE_CLIENT_KEY` (a publishable key; add `ZARPA_LIVE_REQUIRE_CLIENT_KEY=1` when the project has `requireClientKey` on), `ZARPA_LIVE_OAUTH_SUCCESS` (a URL on one of the project's platforms), `ZARPA_LIVE_FILES=1` and `ZARPA_LIVE_ACCESS=1` (each creates a bucket or a database and deletes it after).
 
+## Compatible with Appwrite
+
+The Zarpa API speaks the Appwrite protocol. Apps already using the official Appwrite SDKs (Flutter, Python, Kotlin, Swift, …) can point them at `https://api.zarpa.run/v1` and keep working. To bring an Appwrite project's data and users over, run `zarpa import appwrite`. Code moving to `@zarpa/sdk` can keep catching `AppwriteException`: it is a deprecated alias of `ZarpaException`.
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The bundled third-party code keeps its own licenses: see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
 
 ## Links
 

@@ -3,7 +3,7 @@
 // The clients are the Appwrite Node.js SDK's (the Zarpa API speaks the
 // Appwrite protocol), bundled into dist at build time so apps install only
 // "@zarpa/sdk". They send the X-Appwrite-* headers the engine accepts.
-import { Account, AppwriteException as ZarpaException, Client, Databases, Functions, Messaging, Storage, Teams, Users } from 'node-appwrite';
+import { Account, AppwriteException as ZarpaException, Client, Databases, Functions, Messaging, Storage, Teams, Tokens, Users } from 'node-appwrite';
 import {
   checkClientKey,
   CLIENT_KEY_HEADER,
@@ -21,7 +21,7 @@ import { roomsServer } from './rooms-server.js';
 
 import { createGuestClient as guestClient, type ZarpaGuestClient } from './guest.js';
 
-export { Account, Client, Databases, Functions, Messaging, Storage, Teams, Users, ZarpaException };
+export { Account, Client, Databases, Functions, Messaging, Storage, Teams, Tokens, Users, ZarpaException };
 export { ID, Permission, Query, Role } from 'node-appwrite';
 export type { Models } from 'node-appwrite';
 /** Builds the `File` that server-side `storage.createFile` takes (from a path, a buffer or text). */

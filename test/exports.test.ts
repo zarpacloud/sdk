@@ -16,8 +16,8 @@ describe('Zarpa-named exports', () => {
     expect(mod.AppwriteException).toBe(mod.ZarpaException);
   });
 
-  test('Users, Messaging and InputFile are server-only', () => {
-    for (const name of ['Users', 'Messaging', 'InputFile'] as const) {
+  test('Users, Messaging, Tokens and InputFile are server-only', () => {
+    for (const name of ['Users', 'Messaging', 'Tokens', 'InputFile'] as const) {
       expect(typeof server[name], name).toBe('function');
       expect(name in web, name).toBe(false);
     }
