@@ -3,11 +3,11 @@
 // The Zarpa API speaks the Appwrite protocol, so the clients below are the
 // Appwrite web SDK's, bundled into dist at build time: apps install only
 // "@zarpa/sdk". They send the X-Appwrite-* headers the engine accepts.
-import { Account, AppwriteException as ZarpaException, Client, Databases, Storage, Teams } from 'appwrite';
+import { Account, AppwriteException as ZarpaException, Client, Databases, Functions, Storage, Teams } from 'appwrite';
 import { ZarpaConfigError } from './errors.js';
 import { checkClientKey, CLIENT_KEY_HEADER, normalizeEndpoint, type ZarpaPublicConfig } from './config.js';
 
-export { Account, Client, Databases, Storage, Teams, ZarpaException };
+export { Account, Client, Databases, Functions, Storage, Teams, ZarpaException };
 export { ID, Permission, Query, Role } from 'appwrite';
 export type { Models } from 'appwrite';
 /**
