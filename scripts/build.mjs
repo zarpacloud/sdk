@@ -49,9 +49,9 @@ const js = await build({
   // uses none (scripts/verify-exports.mjs checks it).
   platform: 'node',
   target: 'es2022',
-  // Prefer each package's ESM build over its CommonJS one.
-  mainFields: ['module', 'main'],
-  conditions: ['import'],
+  // No mainFields/conditions override: esbuild then takes each package's
+  // ESM build for `import` and its CommonJS build for `require` (json-bigint
+  // needs bignumber.js's CommonJS export, not the ESM namespace).
   external: EXTERNAL,
   chunkNames: 'chunk-[hash]',
   legalComments: 'none',
