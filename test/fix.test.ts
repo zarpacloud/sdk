@@ -99,7 +99,7 @@ describe('fixOf', () => {
       expect(one({ url }, opts).url, url).toBeUndefined();
     }
     // Without a configured origin, no URL is kept (not even a Zarpa-looking one).
-    expect(one({ url: 'https://console.zarpa.run/o/p' }).url).toBeUndefined();
+    expect(one({ url: 'https://zarpa.sh/console/o/p' }).url).toBeUndefined();
     // Files: relative paths inside the project.
     expect(one({ file: 'apps/web/next.config.mjs' }).file).toBe('apps/web/next.config.mjs');
     for (const file of ['../x', '/etc/passwd', 'a/../../b', 'C:\\x', '~/.bashrc', 'a\nb']) {
