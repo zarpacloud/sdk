@@ -19,6 +19,22 @@ const dist = join(root, 'dist');
 const types = join(root, 'build', 'types');
 const EXTERNAL = ['server-only', 'undici'];
 
+// The web SDK loads mqtt.js (and the buffer polyfill) lazily, only for its
+// Push service, which this package does not export. Without this stub
+// esbuild would still emit an unreachable ~850 KB chunk for them.
+const noPushTransport = {
+  name: 'no-push-transport',
+  setup(b) {
+    b.onResolve({ filter: /^(mqtt|buffer)$/ }, (args) =>
+      args.importer.includes('/node_modules/appwrite/') ? { path: args.path, namespace: 'no-push' } : undefined,
+    );
+    b.onLoad({ filter: /.*/, namespace: 'no-push' }, () => ({
+      contents: "throw new Error('Push is not part of @zarpa/sdk.');",
+      loader: 'js',
+    }));
+  },
+};
+
 rmSync(dist, { recursive: true, force: true });
 rmSync(types, { recursive: true, force: true });
 
@@ -39,6 +55,7 @@ await build({
   external: EXTERNAL,
   chunkNames: 'chunk-[hash]',
   legalComments: 'none',
+  plugins: [noPushTransport],
   logLevel: 'warning',
 });
 
@@ -52,7 +69,7 @@ const bundle = await rollup({
   input: { index: join(types, 'index.d.ts'), server: join(types, 'server.d.ts') },
   external: EXTERNAL,
   // respectExternal: inline appwrite / node-appwrite declarations instead of importing them.
-  plugins: [dts({ respectExternal: true })],
+  plugins: [dts({ respectExternal: true, tsconfig: join(root, 'tsconfig.build.json') })],
   onwarn(warning, warn) {
     if (warning.code === 'CIRCULAR_DEPENDENCY') return;
     warn(warning);
