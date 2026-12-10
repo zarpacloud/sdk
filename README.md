@@ -24,25 +24,19 @@ It adds these things and wraps nothing else:
 
 ### Install
 
-The package is not on npm yet. Until it is, build a tarball from this repository and install that file:
-
-```sh
-npm pack                                   # in this repository: writes zarpa-sdk-0.2.0.tgz
-npm install /path/to/zarpa-sdk-0.2.0.tgz appwrite@29.3.1
-```
-
-Once it is published:
-
 ```sh
 npm install @zarpa/sdk appwrite@29.3.1
 npm install node-appwrite@32.1.0   # only if you use "@zarpa/sdk/server"
 ```
 
+The same works with pnpm, Bun and Yarn. The package has no install scripts, so
+it installs unchanged under npm 12's default `allowScripts` setting.
+
 ### Environment
 
 | Variable | Where | Written by |
 | --- | --- | --- |
-| `NEXT_PUBLIC_ZARPA_ENDPOINT` | browser + server | `zarpa init` (your engine's URL, for example `http://localhost:<port>/v1` in dev; the hosted `https://api.zarpa.run/v1` is coming soon) |
+| `NEXT_PUBLIC_ZARPA_ENDPOINT` | browser + server | `zarpa init` (your engine's URL, the hosted `https://api.zarpa.run/v1`, or `http://localhost:<port>/v1` for a local engine) |
 | `NEXT_PUBLIC_ZARPA_PROJECT` | browser + server | `zarpa init` |
 | `NEXT_PUBLIC_ZARPA_DATABASE` | browser + server | `zarpa init` |
 | `NEXT_PUBLIC_ZARPA_CLIENT_KEY` | browser + server (optional) | `zarpa init` (a publishable key, `zpk_…`) |
