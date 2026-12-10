@@ -7,7 +7,7 @@
 // Kept external: `server-only` (the guard's build-time marker) and `undici`
 // (node-appwrite's HTTP client, a regular dependency), plus Node built-ins.
 import { spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -38,7 +38,7 @@ const noPushTransport = {
 rmSync(dist, { recursive: true, force: true });
 rmSync(types, { recursive: true, force: true });
 
-await build({
+const js = await build({
   absWorkingDir: root,
   entryPoints: ['src/index.ts', 'src/server.ts', 'src/server-browser.ts'],
   outdir: 'dist',
@@ -55,9 +55,30 @@ await build({
   external: EXTERNAL,
   chunkNames: 'chunk-[hash]',
   legalComments: 'none',
+  metafile: true,
   plugins: [noPushTransport],
   logLevel: 'warning',
 });
+
+// THIRD_PARTY_NOTICES: the license of every package whose code esbuild put
+// into dist (read from the metafile, so a new bundled package is never missed).
+const bundled = new Set();
+for (const input of Object.keys(js.metafile.inputs)) {
+  const m = /node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input);
+  if (m) bundled.add(m[1]);
+}
+const notices = [...bundled].sort().map((name) => {
+  const dir = join(root, 'node_modules', name);
+  const meta = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+  const file = readdirSync(dir).find((f) => /^licen[cs]e(\.(md|txt))?$/i.test(f));
+  if (!file) throw new Error(`no license file in ${name}`);
+  const repo = typeof meta.repository === 'string' ? meta.repository : meta.repository?.url ?? '';
+  return `${name} ${meta.version} (${meta.license})${repo ? `\n${repo}` : ''}\n\n${readFileSync(join(dir, file), 'utf8').trim()}\n`;
+});
+writeFileSync(
+  join(root, 'THIRD_PARTY_NOTICES'),
+  `@zarpa/sdk bundles the following third-party packages in dist/. Their licenses follow.\n\n${notices.join(`\n${'-'.repeat(72)}\n\n`)}`,
+);
 
 const tsc = spawnSync(process.execPath, [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.build.json'], {
   cwd: root,
