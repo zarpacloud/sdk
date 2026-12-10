@@ -1,0 +1,63 @@
+// Builds dist/ so an app installs only "@zarpa/sdk":
+//   1. esbuild bundles the two entries (and the browser guard) as ESM, with
+//      the Appwrite web and Node.js SDKs inlined. Shared code goes into
+//      chunks, so both entries use the same ZarpaError classes.
+//   2. tsc writes the declarations to build/types, then rollup-plugin-dts
+//      folds them, Appwrite's included, into self-contained dist/*.d.ts.
+// Kept external: `server-only` (the guard's build-time marker) and `undici`
+// (node-appwrite's HTTP client, a regular dependency), plus Node built-ins.
+import { spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { rollup } from 'rollup';
+import { dts } from 'rollup-plugin-dts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(root, 'dist');
+const types = join(root, 'build', 'types');
+const EXTERNAL = ['server-only', 'undici'];
+
+rmSync(dist, { recursive: true, force: true });
+rmSync(types, { recursive: true, force: true });
+
+await build({
+  absWorkingDir: root,
+  entryPoints: ['src/index.ts', 'src/server.ts', 'src/server-browser.ts'],
+  outdir: 'dist',
+  bundle: true,
+  splitting: true,
+  format: 'esm',
+  // "node" only to leave Node built-ins external; the browser entry's graph
+  // uses none (scripts/verify-exports.mjs checks it).
+  platform: 'node',
+  target: 'es2022',
+  // Prefer each package's ESM build over its CommonJS one.
+  mainFields: ['module', 'main'],
+  conditions: ['import'],
+  external: EXTERNAL,
+  chunkNames: 'chunk-[hash]',
+  legalComments: 'none',
+  logLevel: 'warning',
+});
+
+const tsc = spawnSync(process.execPath, [join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.build.json'], {
+  cwd: root,
+  stdio: 'inherit',
+});
+if (tsc.status !== 0) process.exit(tsc.status ?? 1);
+
+const bundle = await rollup({
+  input: { index: join(types, 'index.d.ts'), server: join(types, 'server.d.ts') },
+  external: EXTERNAL,
+  // respectExternal: inline appwrite / node-appwrite declarations instead of importing them.
+  plugins: [dts({ respectExternal: true })],
+  onwarn(warning, warn) {
+    if (warning.code === 'CIRCULAR_DEPENDENCY') return;
+    warn(warning);
+  },
+});
+await bundle.write({ dir: dist, format: 'es', chunkFileNames: 'types-[hash].d.ts' });
+await bundle.close();
+rmSync(join(root, 'build'), { recursive: true, force: true });

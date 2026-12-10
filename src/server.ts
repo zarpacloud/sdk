@@ -1,6 +1,9 @@
 // Server-only entry ("@zarpa/sdk/server"). Holds the API key path; package.json
 // maps browser builds of this entry to server-browser.js.
-import { Account, Client, Databases, Storage, Teams, Users } from 'node-appwrite';
+// The clients are the Appwrite Node.js SDK's (the Zarpa API speaks the
+// Appwrite protocol), bundled into dist at build time so apps install only
+// "@zarpa/sdk". They send the X-Appwrite-* headers the engine accepts.
+import { Account, AppwriteException as ZarpaException, Client, Databases, Storage, Teams, Users } from 'node-appwrite';
 import {
   checkClientKey,
   CLIENT_KEY_HEADER,
@@ -17,6 +20,19 @@ import { rooms as clientRooms } from './rooms.js';
 import { roomsServer } from './rooms-server.js';
 
 import { createGuestClient as guestClient, type ZarpaGuestClient } from './guest.js';
+
+export { Account, Client, Databases, Storage, Teams, Users, ZarpaException };
+export { ID, Permission, Query, Role } from 'node-appwrite';
+export type { Models } from 'node-appwrite';
+/** Builds the `File` that server-side `storage.createFile` takes (from a path, a buffer or text). */
+export { InputFile } from 'node-appwrite/file';
+/**
+ * @deprecated Use {@link ZarpaException}. Kept so apps moving from the
+ * Appwrite SDK keep compiling; it is the same class.
+ */
+export const AppwriteException = ZarpaException;
+/** @deprecated Use {@link ZarpaException}. */
+export type AppwriteException = ZarpaException;
 export { guestHeaders } from './guest.js';
 export type { GuestDatabases, GuestStorage, ZarpaGuestClient } from './guest.js';
 export type { LiveRoom, RoomsServer, RoomsServerClientLike } from './rooms-server.js';
