@@ -11,6 +11,45 @@ const cfg = (endpoint: string) =>
   readServerConfig({ NEXT_PUBLIC_ZARPA_ENDPOINT: endpoint, NEXT_PUBLIC_ZARPA_PROJECT: 'p1', NEXT_PUBLIC_ZARPA_DATABASE: 'main', SERVER_API_KEY: 'zk_secret' });
 
 describe('messaging (server)', () => {
+  test('sendEmail_posts_providerId_cc_bcc', async () => {
+    const e = await engine((s) =>
+      s.url === '/v1/messaging/messages/email' ? [201, { $id: 'e1', channel: 'email', providerType: 'email', status: 'processing', providerId: 'news' }] : undefined,
+    );
+    try {
+      const m = messaging(createServerClient(cfg(e.endpoint)));
+      const r = await m.sendEmail({
+        subject: 'Hola',
+        content: '<p>Hola</p>',
+        html: true,
+        emails: ['ana@x.co'],
+        users: ['u1'],
+        cc: ['jefe@x.co', 'u2'],
+        bcc: ['archivo@x.co'],
+        replyToEmail: 'ayuda@x.co',
+        providerId: 'news',
+      });
+      expect(r.providerId).toBe('news');
+      expect(JSON.parse(e.seen[0]!.body)).toEqual({
+        messageId: 'unique()',
+        subject: 'Hola',
+        content: '<p>Hola</p>',
+        html: true,
+        emails: ['ana@x.co'],
+        users: ['u1'],
+        cc: ['jefe@x.co', 'u2'],
+        bcc: ['archivo@x.co'],
+        replyToEmail: 'ayuda@x.co',
+        providerId: 'news',
+      });
+      await expect(m.sendEmail({ subject: 's', content: 'c', cc: ['a@x.co'] })).rejects.toBeInstanceOf(ZarpaConfigError);
+      await expect(m.sendEmail({ subject: 's', content: 'c', emails: ['a@x.co'], providerId: '../x' })).rejects.toBeInstanceOf(ZarpaConfigError);
+      await expect(m.sendEmail({ subject: '', content: 'c', emails: ['a@x.co'] })).rejects.toBeInstanceOf(ZarpaConfigError);
+      expect(e.seen.length).toBe(1);
+    } finally {
+      await e.close();
+    }
+  });
+
   test('resend_posts_to_the_zarpa_route_and_returns_skipped', async () => {
     const e = await engine((s) =>
       s.url === '/v1/zarpa/messaging/messages/m1/resend'

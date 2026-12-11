@@ -60,6 +60,7 @@ export type {
 } from './domains-server.js';
 export { messaging, e164, RetryBatchError, RETRY_MAX as MESSAGING_RETRY_MAX } from './messaging-server.js';
 export type {
+  EmailInput,
   Message,
   MessageChannel,
   MessageRecipient,
