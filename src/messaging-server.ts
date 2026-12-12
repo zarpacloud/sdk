@@ -14,6 +14,8 @@ export interface MessageRecipient {
   address: string;
   state: 'pending' | 'sent' | 'delivered' | 'read' | 'bounced' | 'suppressed' | 'failed' | (string & {});
   reason: string;
+  /** On a mail with copies: where the address was. */
+  kind?: 'to' | 'cc' | 'bcc';
 }
 
 /** A message as the engine returns it (the Appwrite Message model plus Zarpa's fields). */
@@ -29,6 +31,11 @@ export interface Message extends Record<string, unknown> {
   /** Until when the body is kept so the message can be resent; `null` when it is gone. */
   bodyUntil: string | null;
   recipients?: MessageRecipient[];
+  /** The mail provider it goes through (mail). */
+  providerId?: string | null;
+  /** Mail copies (resolved addresses). */
+  cc?: string[];
+  bcc?: string[];
   /** SMS segments billed by the provider. */
   segments?: number;
 }
@@ -120,7 +127,33 @@ export interface WhatsappInput {
   messageId?: string;
 }
 
+/** A mail through the project's own providers (`createEmail` plus Zarpa's `cc`, `bcc` and `providerId`). */
+export interface EmailInput {
+  /** Defaults to `unique()`. */
+  messageId?: string;
+  subject: string;
+  content: string;
+  html?: boolean;
+  /** Users of the project (their stored email). */
+  users?: readonly string[];
+  /** Addresses, also of people without an account. */
+  emails?: readonly string[];
+  /** Copies: addresses or user ids. With any copy the mail goes out once, `To` and `Cc` shown, `Bcc` hidden. */
+  cc?: readonly string[];
+  bcc?: readonly string[];
+  replyToEmail?: string;
+  replyToName?: string;
+  scheduledAt?: string;
+  /** One of the project's mail providers; without it, the project's default. */
+  providerId?: string;
+}
+
 export interface MessagingApi {
+  /**
+   * Sends a mail through the project's own providers. Needs at least one of
+   * `users` or `emails`; `to + cc + bcc` is at most 100 recipients.
+   */
+  sendEmail(input: EmailInput): Promise<Message>;
   /**
    * Sends a message again as a new message linked to the original. `only:
    * 'failed'` goes only to the recipients that did not get it (the default
@@ -193,6 +226,15 @@ function idsOf(what: string, name: string, ids: readonly string[] | undefined): 
   return [...ids];
 }
 
+/** A list of strings (addresses or ids: the engine checks each). */
+function listOf(what: string, name: string, list: readonly string[] | undefined): string[] | undefined {
+  if (list === undefined) return undefined;
+  if (!Array.isArray(list) || !list.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 320)) {
+    throw new ZarpaConfigError(`${what}: ${name} must be a list of addresses or ids.`);
+  }
+  return [...list];
+}
+
 function messageIdOf(what: string, id: string | undefined): string {
   if (id === undefined) return 'unique()';
   if (id !== 'unique()' && !ID_RE.test(id)) throw new ZarpaConfigError(`${what}: messageId is not a valid id.`);
@@ -259,6 +301,31 @@ export function messaging(client: EngineClientInput): MessagingApi {
       out.total = out.results.length;
       out.retried = out.results.filter((x) => x.result === 'retried').length;
       return out;
+    },
+
+    async sendEmail(input: EmailInput) {
+      const what = 'messaging.sendEmail';
+      if (typeof input?.subject !== 'string' || input.subject.trim().length === 0) throw new ZarpaConfigError(`${what}: subject is empty.`);
+      if (typeof input.content !== 'string') throw new ZarpaConfigError(`${what}: content must be text.`);
+      const users = idsOf(what, 'users', input.users);
+      const emails = listOf(what, 'emails', input.emails);
+      if (!users?.length && !emails?.length) throw new ZarpaConfigError(`${what}: give users or emails (cc and bcc alone are not enough).`);
+      const body: Record<string, unknown> = { messageId: messageIdOf(what, input.messageId), subject: input.subject, content: input.content };
+      if (input.html !== undefined) body.html = input.html === true;
+      if (emails) body.emails = emails;
+      if (users) body.users = users;
+      const cc = listOf(what, 'cc', input.cc);
+      const bcc = listOf(what, 'bcc', input.bcc);
+      if (cc) body.cc = cc;
+      if (bcc) body.bcc = bcc;
+      if (input.replyToEmail !== undefined) body.replyToEmail = input.replyToEmail;
+      if (input.replyToName !== undefined) body.replyToName = input.replyToName;
+      if (input.scheduledAt !== undefined) body.scheduledAt = input.scheduledAt;
+      if (input.providerId !== undefined) {
+        if (!ID_RE.test(input.providerId)) throw new ZarpaConfigError(`${what}: providerId is not a valid id.`);
+        body.providerId = input.providerId;
+      }
+      return (await send(what, 'POST', 'messaging/messages/email', body)) as Message;
     },
 
     async sendSms(input: SmsInput) {
