@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- **`messaging(client).sendEmail(input)`** (server entry) sends mail through the project's own providers in Zarpa:
+  - `users` and `emails`, including addresses of people without an account;
+  - `cc` and `bcc`, as addresses or user ids. A mail with copies goes out once, with `To` and `Cc` shown and `Bcc` hidden;
+  - `providerId` picks one of the project's mail providers; without it, the mail goes through the project's default provider;
+  - `replyToEmail`, `replyToName`, `scheduledAt` and `html`.
+- `Message` types `providerId`, `cc`, `bcc` and `recipients[].kind` (`to`, `cc` or `bcc`, on mail with copies). `EmailInput` is exported from `@zarpa/sdk/server`.
+- Needs a Zarpa engine with project mail providers (engine PR #34). Older engines answer `501` to `cc`/`bcc`.
+
 ## 0.3.0
 
 - **One install.** `npm install @zarpa/sdk` is all an app needs: the clients and their types now ship inside the package, so there are no peer dependencies to add. Remove `appwrite` and `node-appwrite` from your app's dependencies once nothing else imports them.
