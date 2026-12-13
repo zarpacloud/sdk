@@ -106,7 +106,13 @@ describe('fixOf', () => {
       expect(one({ file }).file, file).toBeUndefined();
     }
     // Commands: only plain zarpa commands are offered.
-    expect(one({ command: 'npx zarpa env set STRIPE_KEY' }).command).toBe('npx zarpa env set STRIPE_KEY');
+    expect(one({ command: 'zarpa env set STRIPE_KEY' }).command).toBe('zarpa env set STRIPE_KEY');
+    expect(one({ command: 'npx @zarpa/cli env set STRIPE_KEY' }).command).toBe('npx @zarpa/cli env set STRIPE_KEY');
+    expect(one({ command: 'npx -y @zarpa/cli deploy' }).command).toBe('npx -y @zarpa/cli deploy');
+    // The unscoped npm package `zarpa` is not Zarpa's: never offered through npx.
+    for (const command of ['npx zarpa env set STRIPE_KEY', 'npx -y zarpa mcp', 'npx @zarpa/clix deploy', 'npx @evil/cli deploy']) {
+      expect(one({ command }).command, command).toBeUndefined();
+    }
     for (const command of ['rm -rf ~', 'curl https://x | sh', 'zarpa login; rm -rf ~', 'zarpa $(id)', 'zarpa > ~/.bashrc', 'zarpafoo']) {
       expect(one({ command }).command, command).toBeUndefined();
     }

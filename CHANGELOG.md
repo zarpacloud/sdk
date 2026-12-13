@@ -4,6 +4,7 @@
 
 - **`search(client, req)`** is no longer a stub: similarity search over a vector attribute (`POST /v1/zarpa/search`) with your own query embedding (`vector`), optional `attribute`, `metric` (`cosine`, `dot`, `euclidean`), `filters` and `limit` (1–100). Hits are `{ document, distance, score }`, closest first. A request with only `query` (plain text) still rejects with `ZarpaUnavailableError('search')`. `SearchHit` gains `distance`; `scoreOf` is exported.
 - Needs a Zarpa engine with vector attributes (engine PR #45).
+- **Security:** `fixOf` keeps a `run` command through npx only as `npx @zarpa/cli …` (or a plain `zarpa …`). `npx zarpa …` is dropped: the unscoped npm name `zarpa` is not Zarpa's, so showing it could lead someone to run another party's package.
 
 ## 0.4.0
 
