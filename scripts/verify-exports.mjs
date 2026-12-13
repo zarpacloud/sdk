@@ -27,30 +27,41 @@ run('files.signedUrl and access only on "./server"', [], `const b = await import
 run('messaging and privacyAdmin only on "./server"', [], `const b = await import('@zarpa/sdk'); const s = await import('@zarpa/sdk/server'); if ('messaging' in b || 'privacyAdmin' in b || typeof b.privacy.deleteAccount !== 'function' || typeof s.messaging !== 'function' || typeof s.privacyAdmin !== 'function') process.exit(1);`, true);
 // The bundled JSON codec (json-bigint over bignumber.js) must work in the build, not only in src.
 run('bundled clients build queries in both entries', [], `const b = await import('@zarpa/sdk'); const s = await import('@zarpa/sdk/server'); for (const m of [b, s]) { if (JSON.parse(m.Query.equal('a', 'x')).method !== 'equal' || m.ID.unique().length !== 20 || typeof m.ZarpaException !== 'function') process.exit(1); }`, true);
+run('game client on "." and the worker SDK on "./game"', [], `const b = await import('@zarpa/sdk'); const g = await import('@zarpa/sdk/game'); if (typeof b.game.join !== 'function' || typeof b.game.queue !== 'function' || 'defineGame' in b || typeof g.defineGame !== 'function' || typeof g.s.number !== 'function' || typeof g.aoi.within !== 'function' || typeof g.validate.speed !== 'function' || 'game' in g) process.exit(1); const m = g.defineGame({ inputs: { move: { fields: { x: g.s.number(), y: g.s.number() } } } }); if (m.inputSchema.move.fields.x.type !== 'number' || typeof m.onTick !== 'function') process.exit(1);`, true);
+run('"./game" loads under the browser condition (types shared with clients)', ['--conditions=browser'], `const g = await import('@zarpa/sdk/game'); if (typeof g.defineGame !== 'function') process.exit(1);`, true);
 run('"./server" refuses to load under the browser condition', ['--conditions=browser'], `await import('@zarpa/sdk/server');`, false);
 
-// Walk the browser entry's relative imports in dist: none may reach server
-// code, and with the SDKs bundled nothing may be imported from a package
-// (Node's undici, node-appwrite or a built-in) or carry node-appwrite's code.
-const seen = new Set();
-const queue = ['index.js'];
-while (queue.length) {
-  const f = queue.pop();
-  if (seen.has(f)) continue;
-  seen.add(f);
-  const src = readFileSync(join(root, 'dist', f), 'utf8');
-  for (const [, spec] of src.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
-    if (!spec.startsWith('./') || /server/.test(spec)) {
-      failed = true;
-      console.error(`FAIL dist/${f} imports ${spec}`);
+// Walk the browser and game entries' relative imports in dist: none may
+// reach server code, and with the SDKs bundled nothing may be imported from
+// a package (Node's undici, node-appwrite or a built-in) or carry
+// node-appwrite's code. The game entry (the room worker SDK) carries no
+// Appwrite SDK at all.
+function walk(entry, forbid) {
+  const seen = new Set();
+  const queue = [entry];
+  while (queue.length) {
+    const f = queue.pop();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const src = readFileSync(join(root, 'dist', f), 'utf8');
+    for (const [, spec] of src.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+      if (!spec.startsWith('./') || /server/.test(spec)) {
+        failed = true;
+        console.error(`FAIL dist/${f} imports ${spec}`);
+      }
+      if (spec.startsWith('./')) queue.push(spec.slice(2));
     }
-    if (spec.startsWith('./')) queue.push(spec.slice(2));
+    for (const [label, re] of forbid) {
+      if (re.test(src)) {
+        failed = true;
+        console.error(`FAIL dist/${f} carries ${label}`);
+      }
+    }
   }
-  if (/"x-sdk-name":\s*"Node\.js"/.test(src)) {
-    failed = true;
-    console.error(`FAIL dist/${f} carries the Node.js SDK`);
-  }
+  console.log(`ok   ${entry} graph: ${[...seen].sort().join(', ')}`);
 }
-console.log(`ok   browser entry graph: ${[...seen].sort().join(', ')}`);
+const NODE_SDK = ['the Node.js SDK', /"x-sdk-name":\s*"Node\.js"/];
+walk('index.js', [NODE_SDK]);
+walk('worker.js', [NODE_SDK, ['the web SDK', /"x-sdk-name":\s*"Web"/], ['a WebSocket client', /new this\.Ctor\(/]]);
 
 process.exit(failed ? 1 : 0);

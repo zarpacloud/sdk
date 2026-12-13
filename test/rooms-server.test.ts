@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, test } from 'vitest';
+import { importGraph } from './import-graph.js';
 import * as browser from '../src/index.js';
 import { ZarpaRoomError } from '../src/index.js';
 import { createServerClient, readServerConfig, rooms } from '../src/server.js';
@@ -98,18 +99,8 @@ describe('rooms.server', () => {
     expect(typeof rooms.server).toBe('function');
     expect(typeof rooms.join).toBe('function');
     // The browser entry's import graph never reaches the server helpers.
-    const seen = new Set<string>();
-    const queue = ['index.ts'];
-    while (queue.length) {
-      const f = queue.pop()!;
-      if (seen.has(f)) continue;
-      seen.add(f);
-      const src = readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
-      for (const [, spec] of src.matchAll(/(?:from|import)\s*['"]([^'"]+)['"]/g)) {
-        expect(spec).not.toMatch(/server|node-appwrite/);
-        if (spec!.startsWith('./')) queue.push(spec!.slice(2).replace(/\.js$/, '.ts'));
-      }
-    }
+    const { files: seen, imports } = importGraph('index.ts');
+    for (const { spec } of imports) expect(spec).not.toMatch(/server|node-appwrite/);
     expect(seen.has('rooms.ts')).toBe(true);
   });
 });

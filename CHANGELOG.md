@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Multiplayer games (authoritative rooms).** Needs a Zarpa engine with multiplayer phase 1B.
+  - `game.join(client, roomId, { ticket?, meta?, predict? })` joins a room whose rule has `authority: "worker"`. It gives you the merged world (`entities`), `input(data)` with an automatic `seq` that keeps growing across reconnects, optional client prediction (`predicted()`, `pending()`), and the events `world`, `change`, `rejected` (4422 and other input refusals, with the `seq`), `paused`, `resumed`, `message` and `left`. After a resume the full world replaces the old one.
+  - `game.queue(client, queueId, { region?, party? })` (matchmaking, then join with the ticket), `game.lobbies`, `game.watchBoard` (live top of a leaderboard), and `game.leaderboard` and `game.rank` (REST).
+  - New entry `@zarpa/sdk/game` for the room worker: `defineGame` (the handler object the runner's worker loads, plus `inputSchema` in the engine's format), typed field builders `s.number/int/string/bool`, per-room `state`, a `ctx` that batches entity writes and checks them at the call site, `aoi` and `validate` helpers. It has no Node APIs, keys or bundled SDKs.
+  - `@zarpa/sdk/server`: `issueRoomTicket`, `submitScore` and `createParty`, with a key.
+  - `rooms.join` accepts `ticket`, sent with the first join only.
+  - New `RoomErrorCode.QUEUE_TIMEOUT` and `RoomErrorCode.CANCELLED`.
 - **`search(client, req)`** is no longer a stub: similarity search over a vector attribute (`POST /v1/zarpa/search`) with your own query embedding (`vector`), optional `attribute`, `metric` (`cosine`, `dot`, `euclidean`), `filters` and `limit` (1–100). Hits are `{ document, distance, score }`, closest first. A request with only `query` (plain text) still rejects with `ZarpaUnavailableError('search')`. `SearchHit` gains `distance`; `scoreOf` is exported.
 - Needs a Zarpa engine with vector attributes (engine PR #45).
 - **`claimRun(name, { slot? })`** and **`cron(schedule, name, fn)`** (server entry): scheduled jobs run in one container only. An app can run in more than one container at a time (a new deployment starting while the old one still serves, or an extra container under load), so each run claims `(name, minute)` from the engine first; the first claim wins. `cron` wraps `Bun.cron` (Bun 1.3.11 or later) and skips a run whose claim fails. Outside Zarpa every claim is `true`.

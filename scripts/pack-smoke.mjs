@@ -45,7 +45,9 @@ function write(path, content) {
 
 // Uses every entry and the newer helpers, so a missing export or type fails the check.
 const USAGE = `import { Client, collection, createBrowserClient, Databases, fixOf, Functions, ID, Query, readPublicConfig, videos, ZarpaException, type Fix, type FixKind, type Models } from '@zarpa/sdk';
-import { createServerClient, files, readServerConfig, rooms, Users, Messaging, Tokens, Client as ServerClient, ZarpaException as ServerException } from '@zarpa/sdk/server';
+import { createServerClient, files, readServerConfig, rooms, Users, Messaging, Tokens, Client as ServerClient, ZarpaException as ServerException, issueRoomTicket } from '@zarpa/sdk/server';
+import { game, type Match } from '@zarpa/sdk';
+import { defineGame, s } from '@zarpa/sdk/game';
 
 const own = new Client().setEndpoint('https://api.example.com/v1').setProject('p1');
 export const list: Promise<Models.DocumentList<Models.Document>> = new Databases(own).listDocuments({ databaseId: 'main', collectionId: 'posts', queries: [Query.limit(20)] });
@@ -65,6 +67,13 @@ export const kind: FixKind | undefined = fix?.kind;
 export const posts = collection<{ title: string }>(databases, cfg.databaseId, 'posts');
 export const server = (env: Record<string, string | undefined>) => createServerClient(readServerConfig(env));
 export const signed = typeof files.signedUrl === 'function' && typeof rooms.server === 'function';
+export const worker = defineGame({
+  inputs: { move: { fields: { x: s.number({ min: -10, max: 10 }), y: s.number() }, move: { x: 'x', y: 'y', maxSpeed: 8 } } },
+  onInput: { move(ctx, i, p) { ctx.entity(p.memberId).set({ public: { x: i.x, y: i.y } }); } },
+});
+type In = NonNullable<typeof worker.Input>;
+export const arena: Promise<Match<In>> = game.join<In>(client, 'arena', { predict: (es, i, self) => void es.set(self, { x: i.x, y: i.y }) });
+export const ticket = typeof issueRoomTicket === 'function';
 `;
 
 try {
@@ -126,6 +135,7 @@ try {
     const { client, databases, account } = b.createBrowserClient({ endpoint: 'https://api.example.com/v1', projectId: 'p1', databaseId: 'main' }); if (!client || !databases || !account) process.exit(1);
     const k = new s.Client().setEndpoint('https://api.example.com/v1').setProject('p1').setKey('standard_x'); new s.Users(k); new s.Messaging(k);
     if (k.headers['X-Appwrite-Key'] !== 'standard_x' || b.AppwriteException !== b.ZarpaException || s.AppwriteException !== s.ZarpaException) process.exit(1);`);
+  node('node: import "@zarpa/sdk/game"', [], `const g = await import('@zarpa/sdk/game'); const m = g.defineGame({ inputs: { go: {} } }); if (typeof m.onInput !== 'function' || m.inputSchema.go.fields === undefined) process.exit(1);`);
   node('node: import "@zarpa/sdk/server"', [], `const m = await import('@zarpa/sdk/server'); if (typeof m.createServerClient !== 'function' || typeof m.userFromJwt !== 'function') process.exit(1);`);
   node('node --conditions=react-server: import both entries', ['--conditions=react-server'], `const b = await import('@zarpa/sdk'); const s = await import('@zarpa/sdk/server'); if (typeof b.videos.attachJwt !== 'function' || typeof s.createServerClient !== 'function') process.exit(1);`);
   node('node --conditions=browser: "@zarpa/sdk/server" refuses to load', ['--conditions=browser'], `await import('@zarpa/sdk/server');`, false);

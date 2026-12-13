@@ -52,9 +52,34 @@ export type {
   RoomStateSnapshot,
   RoomStatus,
   ServerSender,
+  SocketOptions,
   WebSocketCtor,
   WebSocketLike,
 } from './rooms.js';
+export { game } from './game/index.js';
+export type {
+  BoardEntry,
+  BoardTop,
+  EntityFields,
+  InputData,
+  InputRejection,
+  LeaderboardOptions,
+  LeaderboardPage,
+  Lobby,
+  Match,
+  MatchJoinOptions,
+  Matched,
+  PendingInput,
+  PredictFn,
+  QueueHandle,
+  QueueOptions,
+  QueueStatus,
+  RankResult,
+  ScoreEntry,
+  WatchOptions,
+  WorldChange,
+  WorldFrame,
+} from './game/index.js';
 export { privacy, ReauthRequiredError, REAUTH_REQUIRED, DELETION_PENDING } from './privacy.js';
 export type { AccountExport, DeleteAccountOptions, ExportedDocument, ExportedFile } from './privacy.js';
 export type { EngineClientInput, EngineClientLike } from './engine-call.js';

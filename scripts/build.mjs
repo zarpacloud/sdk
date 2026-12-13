@@ -40,7 +40,7 @@ rmSync(types, { recursive: true, force: true });
 
 const js = await build({
   absWorkingDir: root,
-  entryPoints: ['src/index.ts', 'src/server.ts', 'src/server-browser.ts'],
+  entryPoints: ['src/index.ts', 'src/server.ts', 'src/server-browser.ts', 'src/worker.ts'],
   outdir: 'dist',
   bundle: true,
   splitting: true,
@@ -87,7 +87,7 @@ const tsc = spawnSync(process.execPath, [join(root, 'node_modules', 'typescript'
 if (tsc.status !== 0) process.exit(tsc.status ?? 1);
 
 const bundle = await rollup({
-  input: { index: join(types, 'index.d.ts'), server: join(types, 'server.d.ts') },
+  input: { index: join(types, 'index.d.ts'), server: join(types, 'server.d.ts'), worker: join(types, 'worker.d.ts') },
   external: EXTERNAL,
   // respectExternal: inline appwrite / node-appwrite declarations instead of importing them.
   plugins: [dts({ respectExternal: true, tsconfig: join(root, 'tsconfig.build.json') })],

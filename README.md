@@ -487,7 +487,7 @@ await room.leave();
 
 | Call | What it does |
 | --- | --- |
-| `rooms.join<M, S>(client, roomId, { meta?, WebSocket?, timeoutMs?, maxQueue?, connection? })` | Joins and resolves with the members and the state. `client` is any `Client` from either entry (or `{ config: { endpoint, project, jwt?, session? } }`). |
+| `rooms.join<M, S>(client, roomId, { meta?, ticket?, WebSocket?, timeoutMs?, maxQueue?, connection? })` | Joins and resolves with the members and the state. `client` is any `Client` from either entry (or `{ config: { endpoint, project, jwt?, session? } }`). |
 | `room.send(message, { to?, echo?, volatile? })` | To every other member, to one member (`to`), or to yourself too (`echo`). Resolves on the engine's ack; a volatile send resolves at once. |
 | `room.track(meta)` | Replaces your presence `meta` (at most 1 KiB). |
 | `room.setState(patch, { ifVersion? })` / `room.deleteState(keys, { ifVersion? })` | Resolve with the new version. State is last-writer-wins per key; `ifVersion` makes the change compare-and-set. |
@@ -495,7 +495,7 @@ await room.leave();
 | `room.on('message' \| 'presence' \| 'state' \| 'status' \| 'error', cb)` | Returns an unsubscribe function. `error` gets refusals that answer no pending call (a rate limit on a volatile send). |
 | `room.leave()` / `rooms.leaveAll()` | Leave one room, or every room (call it on sign-out). The socket closes with its last room. |
 
-Errors are `ZarpaRoomError` with the engine's `code`: `1003` malformed, `1013` room busy (retry), `4403` not allowed (or a resume secret that is not yours), `4405` state written by the server only (`stateWriters: "server"`; `canWriteState` turns false), `4412` join the room first (the room ends for this client), `4404` no rule or no such member, `4409` state conflict (with `version`), `4413` too large, `4429` room full or rate exceeded. The SDK's own codes are negative (`RoomErrorCode`): `TIMEOUT` (no answer in 10 s), `DISCONNECTED` (the connection dropped while the call was in flight; it may or may not have been applied), `QUEUE_FULL`, `LEFT`. A policy close (1008: session ended, plan without rooms, flood) rejects with code `1008` and the engine's reason.
+Errors are `ZarpaRoomError` with the engine's `code`: `1003` malformed, `1013` room busy (retry), `4403` not allowed (or a resume secret that is not yours), `4405` state written by the server only (`stateWriters: "server"`; `canWriteState` turns false), `4412` join the room first (the room ends for this client), `4404` no rule or no such member, `4409` state conflict (with `version`), `4413` too large, `4429` room full or rate exceeded. The SDK's own codes are negative (`RoomErrorCode`): `TIMEOUT` (no answer in 10 s), `DISCONNECTED` (the connection dropped while the call was in flight; it may or may not have been applied), `QUEUE_FULL`, `LEFT`, and for games `QUEUE_TIMEOUT` and `CANCELLED`. A policy close (1008: session ended, plan without rooms, flood) rejects with code `1008` and the engine's reason.
 
 **Connection.** Rooms joined with the same endpoint, project and credential share one WebSocket at `<endpoint>/zarpa/rooms/ws?project=…` (`&jwt=…` with `client.setJWT`, `&key=…` when the client carries a publishable key). A signed-in browser sends its session (`config.session`, else the `cookieFallback` entry, like the web `Client`) right after `connected` and before any join; the engine refuses a switch to another user while the socket is in a room, so a new join with a different credential gets its own socket. Each socket is pinned to the user the engine reported on its first connection: if a reconnect comes back as another user or as a guest (the app signed out, or switched users, while the socket was down), every room on it ends with `status('left', 'user-changed')` or `status('left', 'signed-out')` instead of re-joining. No join, resume secret or old presence `meta` is sent, and queued calls reject with `LEFT`. A refreshed JWT for the same user keeps resuming. Pass `{ connection: 'bot-2' }` to force a separate socket (several guest bots in one process). Node 22+, Bun and browsers have a global `WebSocket`; on older Node pass `{ WebSocket }` from the `ws` package, or `rooms.join` throws `ZarpaConfigError`.
 
@@ -523,6 +523,106 @@ await referee.close('ttt-42');                                  // every member 
 A rule with `stateWriters: "server"` lets only these helpers write state; members still `send`. `rooms.server` is exported only from `@zarpa/sdk/server`. The engine serves rooms on one replica; elsewhere these routes answer 503.
 
 Breaking change from the old stub: `on('presence')` now receives `RoomMember[]` (and the change), not member id strings.
+
+### Multiplayer games (authoritative rooms)
+
+A game room's rule has `authority: "worker"`. The game logic runs in your project's room worker, written with `@zarpa/sdk/game`. Players only send intents (`input`). The engine checks every input against the rule's `inputSchema` (fields, `seq`, cooldowns, speed) before the worker sees it. Each member gets only the entities it may see: other players' `private` fields never leave the server, and with an AOI radius neither do entities outside the member's view.
+
+**The worker** (`rooms/match.ts`, deployed with `zarpa deploy`):
+
+```ts
+import { defineGame, s, aoi, validate } from '@zarpa/sdk/game';
+
+export default defineGame({
+  // Becomes the rule's inputSchema (exactly the engine's format): game.inputSchema.
+  inputs: {
+    move: { fields: { x: s.number({ min: -500, max: 500 }), y: s.number({ min: -500, max: 500 }) }, move: { x: 'x', y: 'y', maxSpeed: 8 } },
+    play: { fields: { card: s.string({ enum: ['giant', 'archer'] }) }, cooldownMs: 500 },
+  },
+  setup: () => ({ deck: ['giant', 'archer', 'giant'] }), // per-room, server-only state
+  onJoin(ctx, player) {
+    // player.ticket is the grant your server or the matchmaker put in the ticket (trusted); player.meta is the client's (untrusted).
+    const hand = ctx.state.deck.splice(0, 2);
+    ctx.entity(player.memberId).set({
+      owner: player.memberId,
+      observer: true,                                // this member's viewpoint for the AOI
+      public: { x: 0, y: 0, cards: hand.length, team: player.ticket?.team ?? 0 },
+      private: { hand },                             // only the owner ever receives it
+    });
+  },
+  onInput: {
+    move(ctx, input, player) {
+      ctx.entity(player.memberId).set({ public: { x: input.x, y: input.y } });
+    },
+    play(ctx, input, player) {
+      const me = ctx.entity(player.memberId).get();
+      if (!me || !(me.private.hand as string[]).includes(input.card)) return; // never trust the client
+      const near = aoi.within(aoi.points(ctx.entities), me.public.x as number, me.public.y as number, 10);
+      ctx.send({ played: input.card, near: near.length });
+    },
+  },
+  onTick(ctx, { n, dt }) {
+    /* simulation step; ctx.score('elo', userId, points) and ctx.lobby({ meta, open }) as needed */
+  },
+});
+```
+
+- Changes made during one handler leave as one update and are applied whole or not at all. `ctx` throws a `GameError` at the call site for anything the engine would refuse, so one bad call cannot silently drop the rest: an invalid entity id, a field starting with `$`, `x`/`y` beyond ±1e9, a bad owner, or a score with oversized metadata.
+- Inputs that fail the schema, and inputs from members the game does not know, never reach your handlers. Handlers that throw are logged by the runner with their name only; pass `onError(error, { handler, roomId })` to see the error.
+- `validate.speed`, `validate.cooldown(ms)`, `validate.clampStep`, `clamp`, `inRange`, `isFiniteNumber` and `aoi.within` / `aoi.nearest` / `aoi.points` cover the rules the engine cannot know.
+- The module uses no Node APIs and no keys, so a client can import its types: `type Input = NonNullable<typeof game.Input>`.
+
+**The client:**
+
+```ts
+import { game } from '@zarpa/sdk';
+import type worker from '../rooms/match'; // types only
+type Input = NonNullable<typeof worker.Input>;
+
+// Matchmaking: skill, team and room are decided by the engine.
+const q = game.queue(client, 'duel', { region: 'eu' });
+const { room, ticket } = await q.promise;           // rejects with QUEUE_TIMEOUT, or CANCELLED after q.cancel()
+
+const match = await game.join<Input>(client, room, {
+  ticket,
+  // Optional prediction: re-applies your unacknowledged inputs on a copy of the world.
+  predict: (entities, input, self) => {
+    const me = entities.get(self);
+    if (me && input.t === 'move') entities.set(self, { ...me, x: input.x, y: input.y });
+  },
+});
+match.on('change', () => render(match.predicted()));  // entities: Map<id, frozen fields>; `$owner` is the owner's memberId
+match.on('rejected', ({ seq, code, message }) => undo(seq)); // 4422: failed the rule's checks; it never reached the game
+match.on('message', (data, from) => toast(data));     // from: { server: true } for the worker's ctx.send
+match.on('paused', () => showSpinner());              // the worker is slow or restarting
+match.on('left', (reason) => backToMenu(reason));     // kicked, closed, or the room is gone after a reconnect
+match.input({ t: 'move', x: 3, y: 4 });               // returns its seq, or null while reconnecting (inputs are never queued)
+```
+
+| Call | What it does |
+| --- | --- |
+| `game.join<I, M>(client, roomId, { ticket?, meta?, predict?, WebSocket?, timeoutMs?, connection?, maxPending? })` | Joins a game room. It rejects with `1003` when the rule is not `authority: "worker"`. The ticket is sent with the first join only, and never logged or shown. |
+| `match.entities` / `match.predicted()` / `match.pending()` | The authoritative world merged from the engine's deltas, the same world with pending inputs re-applied, and the inputs not yet acknowledged (`seq > match.ack`). |
+| `match.tick`, `match.ack`, `match.paused`, `match.tickHz`, `match.sendHz`, `match.self`, `match.members()` | Room clock and rates, the last accepted `seq`, and presence. |
+| `match.on('world' \| 'change' \| 'message' \| 'paused' \| 'resumed' \| 'rejected' \| 'left' \| 'status' \| 'presence' \| 'error', cb)` | Returns an unsubscribe function. |
+| `game.queue(client, queueId, { region?, party? })` | `{ promise, status, cancel() }`. It queues again by itself after a reconnect. |
+| `game.lobbies(client, { prefix? })` | Live rooms of listed rules you may read: `{ room, members, maxMembers, open, meta }[]`. |
+| `game.watchBoard(client, boardId, cb, { onError? })` | Calls `cb({ board, season, top })` now and whenever the top changes; returns the unsubscribe. |
+| `game.leaderboard(client, boardId, { limit?, offset?, season? })` / `game.rank(client, boardId, userId, { around? })` | Leaderboard reads (REST). |
+
+**Reconnecting.** A match reconnects like any room and resumes the same member inside the grace window. `seq` keeps growing across reconnects, as the engine requires. After every join answer the next `world` frame is the full visible state, and the SDK replaces the world with it instead of merging. Its `change` event has `full: true` and lists the entities that disappeared. A new member after the grace window starts with no pending inputs. If the room is gone, or the rule needs a ticket again, the match ends with `left`; queue again.
+
+**Server helpers** (`@zarpa/sdk/server`, key with `rooms.write`):
+
+```ts
+import { createParty, createServerClient, issueRoomTicket, readServerConfig, submitScore } from '@zarpa/sdk/server';
+const admin = createServerClient(readServerConfig(process.env));
+const { ticket } = await issueRoomTicket(admin, 'table-7', { userId: user.$id, grant: { seat: 2 }, ttlSeconds: 60 }); // single use
+await submitScore(admin, 'elo', { userId: user.$id, score: 1520, metadata: { wins: 3 } });
+const { partyId } = await createParty(admin, { queue: 'duel', userIds: [a.$id, b.$id] }); // each member queues with { party: partyId }
+```
+
+Users and guests can never issue tickets, write scores or decide their skill or team: those come from your server, the worker or the matchmaker.
 
 ### Errors with a fix
 
