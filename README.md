@@ -18,7 +18,8 @@ On top of the clients it adds:
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
 - video player links, an embed snippet and a JWT keeper for private playback (`videos`);
 - `fixOf(err, { endpoint?, consoleUrl? })`: the next step the engine suggests for an error, ready to show;
-- `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
+- `userFromJwt` for server code;
+- `search(client, { databaseId, collectionId, vector, filters?, limit? })`: similarity search over a vector attribute, closest first (`{ document, distance, score }`). You compute the query embedding; search by plain text is not available yet.
 
 ## Install and use
 

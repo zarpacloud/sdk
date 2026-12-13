@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`search(client, req)`** is no longer a stub: similarity search over a vector attribute (`POST /v1/zarpa/search`) with your own query embedding (`vector`), optional `attribute`, `metric` (`cosine`, `dot`, `euclidean`), `filters` and `limit` (1–100). Hits are `{ document, distance, score }`, closest first. A request with only `query` (plain text) still rejects with `ZarpaUnavailableError('search')`. `SearchHit` gains `distance`; `scoreOf` is exported.
+- Needs a Zarpa engine with vector attributes (engine PR #45).
+
 ## 0.4.0
 
 - **`messaging(client).sendEmail(input)`** (server entry) sends mail through the project's own providers in Zarpa:
