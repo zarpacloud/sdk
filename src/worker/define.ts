@@ -142,7 +142,9 @@ export function defineGame<const IS extends InputsSpec, S = Record<string, never
       const input = checkInput(schema, arg.data);
       if (!ctx || !player || !input) return;
       const seq = num(arg.seq);
-      const handler = byKind ? byKind[input.t as string] : (def.onInput as InputHandler<S, Json> | undefined);
+      // Own keys only: a kind named like an Object.prototype method must not reach it.
+      const kind = input.t as string;
+      const handler = byKind ? (Object.hasOwn(byKind, kind) ? byKind[kind] : undefined) : (def.onInput as InputHandler<S, Json> | undefined);
       if (typeof handler !== 'function') return;
       ctx.room = room;
       await run('onInput', ctx, () => handler(ctx, input, player, seq));

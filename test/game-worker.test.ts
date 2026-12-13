@@ -239,6 +239,17 @@ describe('handlers through the bootstrap contract', () => {
     expect(disposed).toHaveBeenCalledOnce();
   });
 
+  test('a_kind_named_like_a_prototype_method_without_a_handler_is_dropped', async () => {
+    const go = vi.fn();
+    const mod = defineGame({ inputs: { toString: {}, go: {} }, onInput: { go } as never });
+    const w = fakeBootstrap(mod as never);
+    await w.deliver({ type: 'create', room: 'r1', tickHz: 20 });
+    await w.deliver({ type: 'join', room: 'r1', member: A });
+    await w.deliver({ type: 'input', room: 'r1', member: A, seq: 1, data: { t: 'toString' } });
+    expect(w.logs).toEqual([]);
+    expect(go).not.toHaveBeenCalled();
+  });
+
   test('malformed_calls_are_dropped_without_throwing', async () => {
     const mod = cards();
     await expect(mod.onJoin(null as never, null as never)).resolves.toBeUndefined();
