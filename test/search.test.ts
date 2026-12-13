@@ -41,6 +41,20 @@ describe('search', () => {
     }
   });
 
+  test('scores with the metric the engine used when none was asked', async () => {
+    const e = await engine((s) =>
+      s.url === '/v1/zarpa/search' ? [200, { total: 1, metric: 'euclidean', documents: [{ $id: 'a', $distance: 1 }] }] : undefined,
+    );
+    try {
+      const client = new Client().setEndpoint(e.endpoint).setProject('p1');
+      const hits = await search(client, { databaseId: 'main', collectionId: 'chunks', vector: [0.1, 0.2] });
+      expect(JSON.parse(e.seen[0]!.body).metric).toBeUndefined();
+      expect(hits[0]!.score).toBe(0.5);
+    } finally {
+      await e.close();
+    }
+  });
+
   test('text-only search is not available yet', async () => {
     const req = { databaseId: 'main', collectionId: 'links', query: 'hello' };
     await expect(search(new Client(), req)).rejects.toBeInstanceOf(ZarpaUnavailableError);

@@ -41,6 +41,10 @@ export function scoreOf(metric: SearchMetric, distance: number): number {
   return 1 - distance;
 }
 
+function asMetric(m: unknown): SearchMetric | undefined {
+  return m === 'cosine' || m === 'dot' || m === 'euclidean' ? m : undefined;
+}
+
 /** Closest documents first. Rejects with ZarpaUnavailableError('search') for text-only requests. */
 export async function search<T extends object>(client: EngineClientInput, req: SearchRequest): Promise<SearchHit<T>[]> {
   if (!req?.vector) {
@@ -56,8 +60,13 @@ export async function search<T extends object>(client: EngineClientInput, req: S
   if (req.metric) body.metric = req.metric;
   if (req.limit !== undefined) body.limit = req.limit;
   if (req.filters?.length) body.queries = req.filters;
-  const out = (await send('search', 'POST', 'zarpa/search', body)) as { documents?: (Doc<T> & { $distance?: number })[] };
-  const metric = req.metric ?? 'cosine';
+  const out = (await send('search', 'POST', 'zarpa/search', body)) as {
+    documents?: (Doc<T> & { $distance?: number })[];
+    metric?: string;
+  };
+  // The engine says which metric it used (without `metric` it takes the
+  // attribute's index metric), so the score matches the distance.
+  const metric = asMetric(out?.metric) ?? req.metric ?? 'cosine';
   return (out?.documents ?? []).map((d) => {
     const { $distance, ...rest } = d;
     const distance = typeof $distance === 'number' ? $distance : Number.NaN;
