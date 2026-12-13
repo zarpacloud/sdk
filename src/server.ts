@@ -77,6 +77,8 @@ export type {
   TextChannelSettings,
   WhatsappInput,
 } from './messaging-server.js';
+export { createParty, issueRoomTicket, submitScore } from './game-server.js';
+export type { Party, RoomTicket, RoomTicketOptions, ScoreInput } from './game-server.js';
 export { privacyAdmin } from './privacy-server.js';
 export type { Erasure, ErasureCheck, ErasureSummary, PendingUser, PrivacyAdminApi } from './privacy-server.js';
 export { tenants } from './tenants.js';
