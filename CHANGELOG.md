@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Multiplayer games (authoritative rooms).** Needs a Zarpa engine with multiplayer phase 1B.
+  - `game.join(client, roomId, { ticket?, meta?, predict? })` joins a room whose rule has `authority: "worker"`. It gives you the merged world (`entities`), `input(data)` with an automatic `seq` that keeps growing across reconnects, optional client prediction (`predicted()`, `pending()`), and the events `world`, `change`, `rejected` (4422 and other input refusals, with the `seq`), `paused`, `resumed`, `message` and `left`. After a resume the full world replaces the old one.
+  - `game.queue(client, queueId, { region?, party? })` (matchmaking, then join with the ticket), `game.lobbies`, `game.watchBoard` (live top of a leaderboard), and `game.leaderboard` and `game.rank` (REST).
+  - New entry `@zarpa/sdk/game` for the room worker: `defineGame` (the handler object the runner's worker loads, plus `inputSchema` in the engine's format), typed field builders `s.number/int/string/bool`, per-room `state`, a `ctx` that batches entity writes and checks them at the call site, `aoi` and `validate` helpers. It has no Node APIs, keys or bundled SDKs.
+  - `@zarpa/sdk/server`: `issueRoomTicket`, `submitScore` and `createParty`, with a key.
+  - `rooms.join` accepts `ticket`, sent with the first join only.
+  - New `RoomErrorCode.QUEUE_TIMEOUT` and `RoomErrorCode.CANCELLED`.
+
 ## 0.4.0
 
 - **`messaging(client).sendEmail(input)`** (server entry) sends mail through the project's own providers in Zarpa:
