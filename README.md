@@ -418,6 +418,24 @@ const why = await m.explainSuppression('ana@example.com'); // why, since when, w
 
 `e164(raw)` normalizes a number the same way the engine does (`null` when it is not one).
 
+### Scheduled jobs that run once (server)
+
+An app can run in more than one container at a time: while a new deployment starts, or when Zarpa adds a container under load. A `Bun.cron` job would then fire in each of them. `cron` claims every run from the engine first, so only one container runs it:
+
+```ts
+import { cron, claimRun } from '@zarpa/sdk/server';
+
+// Bun 1.3.11 or later (Bun.cron). Every 15 minutes, in one container.
+cron('*/15 * * * *', 'renew-subscriptions', async () => {
+  await renewDueSubscriptions();
+});
+
+// Your own scheduler (Node): claim, then run.
+if (await claimRun('daily-report')) await sendDailyReport();
+```
+
+A claim is `(name, minute)`; the first container to claim it runs the job. When the claim itself fails, `cron` skips that run (the safe choice for charges) and calls `onError`. Outside Zarpa (no `ZARPA_APP_IDENTITY`) every claim is `true`.
+
 ### Rooms
 
 A room is a small live group: broadcast and direct messages, presence, and a small shared state with versions. Use it for chat, cursors, lobbies and turn-based or cooperative games.
