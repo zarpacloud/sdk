@@ -87,6 +87,22 @@ describe('cron', () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+  test('each firing claims its own minute, rounded', async () => {
+    const jobs = fakeBun();
+    const fetch = answer(201, { claimed: true });
+    cron('0 3 * * *', 'nightly', () => {}, { env, fetch });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-13T02:59:59.990Z'));
+      await jobs[0]!();
+    } finally {
+      vi.useRealTimers();
+    }
+    const init = fetch.mock.calls[0]![1];
+    expect(JSON.parse(String(init?.body))).toEqual({ name: 'nightly', slot: '2026-12-13T03:00:00.000Z' });
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
   test('without Bun.cron it says to use claimRun', () => {
     vi.stubGlobal('Bun', undefined);
     expect(() => cron('* * * * *', 'x', () => {})).toThrow(/Bun\.cron/);

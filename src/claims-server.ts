@@ -12,6 +12,7 @@ import { APP_IDENTITY_HEADER, appIdentity } from './server.js';
 export const APP_ENDPOINT_ENV = 'APPWRITE_SITE_API_ENDPOINT';
 const PROJECT_ENV = 'APPWRITE_SITE_PROJECT_ID';
 const NAME_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+const CLAIM_TIMEOUT_MS = 10_000;
 
 export interface ClaimOptions {
   /** The run's slot (truncated to the minute by the engine); default now. */
@@ -47,7 +48,13 @@ export async function claimRun(name: string, opts: ClaimOptions = {}): Promise<b
   if (project) headers['X-Appwrite-Project'] = project;
   const body: Record<string, string> = { name };
   if (opts.slot) body.slot = opts.slot.toISOString();
-  const res = await (opts.fetch ?? fetch)(`${endpoint}/apps/claims`, { method: 'POST', headers, body: JSON.stringify(body) });
+  // A hung engine must not hold the job forever.
+  const res = await (opts.fetch ?? fetch)(`${endpoint}/apps/claims`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(CLAIM_TIMEOUT_MS),
+  });
   const out = (await res.json().catch(() => ({}))) as { claimed?: unknown; type?: unknown; message?: unknown };
   if (!res.ok || typeof out.claimed !== 'boolean') {
     throw new ZarpaError(`claimRun: ${typeof out.message === 'string' && out.message ? out.message : 'claim failed'}`, {
@@ -86,8 +93,12 @@ export function cron(schedule: string, name: string, fn: () => unknown, opts: Cr
   }
   const report = opts.onError ?? ((e: unknown) => console.error(`zarpa cron ${name}:`, e));
   return bunCron(schedule, async () => {
+    // The firing's own minute, rounded (a timer may fire a few ms early or
+    // late around :00): every container claims the same slot whatever the
+    // clock of the engine replica that answers.
+    const slot = new Date(Math.round(Date.now() / 60_000) * 60_000);
     try {
-      if (await claimRun(name, opts)) await fn();
+      if (await claimRun(name, { ...opts, slot })) await fn();
     } catch (e) {
       report(e);
     }
