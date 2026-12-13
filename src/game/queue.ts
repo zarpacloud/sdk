@@ -24,16 +24,16 @@ export interface Matched {
   room: string;
   /** Single-use room ticket, valid about 60 s. A bearer credential: do not log or store it. */
   ticket: string;
-  /** The team index the matchmaker chose (null when the queue has no teams). */
+  /** The team index the matchmaker chose (null when the engine sent none). */
   team: number | null;
-  /** The match's players as the engine reports them. */
-  players: unknown;
+  /** How many players the match has. */
+  players: number;
 }
 
 export type QueueStatus = 'queued' | 'waiting' | 'matched' | 'cancelled' | 'failed';
 
 export interface QueueHandle {
-  /** Resolves when matched; rejects with a {@link ZarpaRoomError}: `QUEUE_TIMEOUT`, `CANCELLED` or an engine code. */
+  /** Resolves when matched; rejects with a {@link ZarpaRoomError}: `QUEUE_TIMEOUT`, `CANCELLED` (also when a party member left) or an engine code. */
   readonly promise: Promise<Matched>;
   readonly status: QueueStatus;
   /** Leaves the queue; `promise` rejects with `CANCELLED`. */
@@ -42,16 +42,22 @@ export interface QueueHandle {
 
 class QueueImpl implements QueueHandle, SocketListener {
   readonly promise: Promise<Matched>;
+  // Private: the socket holds the client's credential and the frame may hold a party id.
+  #socket: RoomSocket;
+  #queue: string;
+  #frame: Json;
   #status: QueueStatus = 'waiting';
   #resolve!: (m: Matched) => void;
   #reject!: (e: ZarpaRoomError) => void;
+  // The engine had (or may have had) this connection queued when it dropped:
+  // queue again after the reconnect. A frame still waiting in the socket's
+  // own queue is sent by the socket itself and must not be sent twice.
   #resend = false;
 
-  constructor(
-    readonly socket: RoomSocket,
-    readonly queue: string,
-    readonly frame: Json,
-  ) {
+  constructor(socket: RoomSocket, queue: string, frame: Json) {
+    this.#socket = socket;
+    this.#queue = queue;
+    this.#frame = frame;
     this.promise = new Promise((resolve, reject) => {
       this.#resolve = resolve;
       this.#reject = reject;
@@ -66,19 +72,24 @@ class QueueImpl implements QueueHandle, SocketListener {
     return this.#status === 'waiting' || this.#status === 'queued';
   }
 
+  toJSON(): Json {
+    return { queue: this.#queue, status: this.#status };
+  }
+
   start(): void {
-    this.socket.attach(this);
+    this.#socket.attach(this);
     this.#send();
   }
 
   #send(): void {
-    command(this.socket, 'queue', { ...this.frame }).then(
+    command(this.#socket, 'queue', { ...this.#frame }).then(
       () => {
         if (this.#status === 'waiting') this.#status = 'queued';
       },
       (err: ZarpaRoomError) => {
-        // A drop is retried on the reconnect; anything else ends the wait.
-        if (err.code !== RoomErrorCode.DISCONNECTED) this.#end('failed', err);
+        // Written, then the connection dropped: queue again on the reconnect. Anything else ends the wait.
+        if (err.code === RoomErrorCode.DISCONNECTED) this.#resend = this.#open;
+        else this.#end('failed', err);
       },
     );
   }
@@ -86,38 +97,47 @@ class QueueImpl implements QueueHandle, SocketListener {
   #end(status: QueueStatus, err: ZarpaRoomError | null, matched?: Matched): void {
     if (!this.#open) return;
     this.#status = status;
-    this.socket.detach(this);
+    this.#socket.detach(this);
     if (matched) this.#resolve(matched);
     else this.#reject(err!);
   }
 
   async cancel(): Promise<void> {
     if (!this.#open) return;
-    // Fire and forget: the engine handles frames in order, and a closed connection leaves every queue anyway.
-    this.socket.fire({ type: 'unqueue', data: { queue: this.queue } });
+    const unqueue = { type: 'unqueue', data: { queue: this.#queue } };
+    if (this.#socket.ready) {
+      // Fire and forget: the engine handles frames in order.
+      this.#socket.fire(unqueue);
+    } else if (!this.#resend) {
+      // A queue frame may still wait in the socket's queue (sent when it reconnects, if a room keeps it open):
+      // queue the unqueue behind it. Its answer is not needed. After a drop the engine already left the queue.
+      this.#socket.post({ msg: unqueue, op: { resolve() {}, reject() {} } });
+    }
     this.#end('cancelled', new ZarpaRoomError(RoomErrorCode.CANCELLED, 'The queue was cancelled.'));
   }
 
   onFrame(type: string, d: Json): void {
-    if (d.queue !== this.queue || !this.#open) return;
+    if (d.queue !== this.#queue || !this.#open) return;
     if (type === 'matched' && typeof d.room === 'string' && typeof d.ticket === 'string') {
       this.#end('matched', null, {
-        queue: this.queue,
+        queue: this.#queue,
         room: d.room,
         ticket: d.ticket,
         team: typeof d.team === 'number' ? d.team : null,
-        players: d.players,
+        players: typeof d.players === 'number' ? d.players : 0,
       });
     } else if (type === 'queue' && d.status === 'timeout') {
       this.#end('failed', new ZarpaRoomError(RoomErrorCode.QUEUE_TIMEOUT, 'No match was found in time.'));
+    } else if (type === 'queue' && d.status === 'cancelled') {
+      // A party member left the queue: the whole party is out.
+      this.#end('cancelled', new ZarpaRoomError(RoomErrorCode.CANCELLED, 'The party left the queue.'));
     }
   }
 
   onDisconnected(): void {
-    if (this.#open) {
-      this.#status = 'waiting';
-      this.#resend = true;
-    }
+    if (!this.#open) return;
+    if (this.#status === 'queued') this.#resend = true;
+    this.#status = 'waiting';
   }
 
   onReconnected(): void {

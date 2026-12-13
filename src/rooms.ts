@@ -328,20 +328,28 @@ export class RoomSocket {
   // The user the engine reported on the first connection (null = guest);
   // undefined until then. Every later connection must report the same one.
   #user: string | null | undefined = undefined;
-  // Holds the credential in clear text: private.
+  // Hold the credential in clear text: private (never in JSON.stringify or util.inspect).
   #key: string;
+  #client: ClientLike;
+  #clientKey: string | undefined;
 
   constructor(
     key: string,
-    readonly client: ClientLike,
+    client: ClientLike,
     readonly endpoint: string,
     readonly Ctor: WebSocketCtor,
     opts: { timeoutMs: number; maxQueue: number },
-    readonly clientKey: string | undefined,
+    clientKey: string | undefined,
   ) {
     this.#key = key;
+    this.#client = client;
+    this.#clientKey = clientKey;
     this.timeoutMs = opts.timeoutMs;
     this.maxQueue = opts.maxQueue;
+  }
+
+  toJSON(): Json {
+    return { endpoint: this.endpoint, rooms: [...this.rooms.keys()] };
   }
 
   get ready(): boolean {
@@ -421,12 +429,12 @@ export class RoomSocket {
     const gen = ++this.#gen;
     this.#phase = 'connecting';
     this.#lastError = '';
-    const { project } = this.client.config;
+    const { project } = this.#client.config;
     // Read on every attempt so a refreshed JWT is used after a reconnect.
-    const jwt = this.client.config.jwt;
+    const jwt = this.#client.config.jwt;
     let url = `${this.endpoint.replace(/^http/, 'ws')}/zarpa/rooms/ws?project=${encodeURIComponent(project)}`;
     if (jwt) url += `&jwt=${encodeURIComponent(jwt)}`;
-    if (this.clientKey) url += `&key=${encodeURIComponent(this.clientKey)}`;
+    if (this.#clientKey) url += `&key=${encodeURIComponent(this.#clientKey)}`;
     let ws: WebSocketLike;
     try {
       ws = new this.Ctor(url);
@@ -484,7 +492,7 @@ export class RoomSocket {
 
   #onConnected(d: Json): void {
     if (this.#phase !== 'connecting') return;
-    const session = d.user ? '' : sessionOf(this.client);
+    const session = d.user ? '' : sessionOf(this.#client);
     if (!session) return this.#onReady(userIdOf(d.user));
     // Before any join on this connection: authenticating later, as another
     // user while in a room, is refused by the engine (1003).

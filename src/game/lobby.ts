@@ -75,7 +75,10 @@ function toEntries(v: unknown): BoardEntry[] {
 /** One board watched on one socket, shared by every callback (one `watch` / `unwatch` pair). */
 class BoardWatch implements SocketListener {
   readonly cbs = new Set<{ cb: (top: BoardTop) => void; onError: ((e: ZarpaRoomError) => void) | undefined }>();
+  // Re-watch after a reconnect only when the engine had (or may have had)
+  // the watch: a frame still waiting in the socket's queue goes out by itself.
   #resend = false;
+  #acked = false;
   // The newest top, for callbacks added after it came.
   last: BoardTop | null = null;
 
@@ -91,16 +94,25 @@ class BoardWatch implements SocketListener {
   }
 
   #send(): void {
-    command(this.socket, 'watch', { board: this.board }).catch((err: ZarpaRoomError) => {
-      if (err.code !== RoomErrorCode.DISCONNECTED) this.finish(err.message, err.code);
-    });
+    command(this.socket, 'watch', { board: this.board }).then(
+      () => {
+        this.#acked = true;
+      },
+      (err: ZarpaRoomError) => {
+        if (err.code === RoomErrorCode.DISCONNECTED) this.#resend = this.registry.get(this.board) === this;
+        else this.finish(err.message, err.code);
+      },
+    );
   }
 
   remove(entry: { cb: (top: BoardTop) => void }): void {
     for (const e of this.cbs) if (e === entry) this.cbs.delete(e);
     if (this.cbs.size > 0 || this.registry.get(this.board) !== this) return;
     this.registry.delete(this.board);
-    this.socket.fire({ type: 'unwatch', data: { board: this.board } });
+    const unwatch = { type: 'unwatch', data: { board: this.board } };
+    if (this.socket.ready) this.socket.fire(unwatch);
+    // Behind a watch frame still waiting in the socket's queue; after a drop the engine already forgot the watch.
+    else if (!this.#resend) this.socket.post({ msg: unwatch, op: { resolve() {}, reject() {} } });
     this.socket.detach(this);
   }
 
@@ -118,7 +130,8 @@ class BoardWatch implements SocketListener {
   }
 
   onDisconnected(): void {
-    this.#resend = true;
+    if (this.#acked) this.#resend = true;
+    this.#acked = false;
   }
 
   onReconnected(): void {
