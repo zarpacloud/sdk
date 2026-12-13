@@ -9,6 +9,7 @@
   - `@zarpa/sdk/server`: `issueRoomTicket`, `submitScore` and `createParty`, with a key.
   - `rooms.join` accepts `ticket`, sent with the first join only.
   - New `RoomErrorCode.QUEUE_TIMEOUT` and `RoomErrorCode.CANCELLED`.
+- **Security:** `fixOf` keeps a `run` command through npx only as `npx @zarpa/cli …` (or a plain `zarpa …`). `npx zarpa …` is dropped: the unscoped npm name `zarpa` is not Zarpa's, so showing it could lead someone to run another party's package.
 
 ## 0.4.0
 

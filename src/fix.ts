@@ -24,7 +24,7 @@ export interface Fix {
   summary: string;
   /**
    * A `zarpa` command to show the person (kind `run`). Only plain
-   * `zarpa …` / `npx zarpa …` commands without shell syntax are kept; still
+   * `zarpa …` / `npx @zarpa/cli …` commands without shell syntax are kept; still
    * show it, never run it unseen.
    */
   command?: string;
@@ -43,8 +43,10 @@ export interface Fix {
 const KINDS: readonly FixKind[] = ['run', 'edit_file', 'set_variable', 'wait_approval', 'console', 'upgrade_plan', 'retry_after', 'relogin'];
 const ID_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const STRING_FIELDS = ['command', 'file', 'url', 'approvalId'] as const;
-// A plain zarpa command: no shell syntax at all.
-const COMMAND_RE = /^(?:npx (?:-y )?)?zarpa(?: [A-Za-z0-9_./:=,@+-]+)*$/;
+// A plain zarpa command: no shell syntax at all. Through npx only the scoped
+// package: the unscoped npm name `zarpa` is not Zarpa's, so `npx zarpa` could
+// run someone else's code.
+const COMMAND_RE = /^(?:zarpa|npx (?:-y )?@zarpa\/cli)(?: [A-Za-z0-9_./:=,@+-]+)*$/;
 // A relative path inside the project; `..` segments are refused separately.
 const FILE_RE = /^[A-Za-z0-9_.@+-][A-Za-z0-9_./@+-]*$/;
 // Error bodies are small; anything bigger is not the engine's.
