@@ -38,6 +38,8 @@ export type { GuestDatabases, GuestStorage, ZarpaGuestClient } from './guest.js'
 export type { LiveRoom, RoomsServer, RoomsServerClientLike } from './rooms-server.js';
 export type { FilesServerClientLike, SignedUrl, SignedUrlOptions } from './files-server.js';
 export { access } from './access-server.js';
+export { APP_ENDPOINT_ENV, claimRun, cron } from './claims-server.js';
+export type { ClaimOptions, CronJob, CronOptions } from './claims-server.js';
 export type { AccessApi, AccessClientLike, AccessTarget, ColumnRule, StoredColumnRule } from './access-server.js';
 export { BULK_MAX as DOMAINS_BULK_MAX, domains, DomainsBatchError } from './domains-server.js';
 export type {

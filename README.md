@@ -18,7 +18,8 @@ On top of the clients it adds:
 - rooms for chat, cursors, lobbies and games (presence, messages, shared state, reconnect);
 - video player links, an embed snippet and a JWT keeper for private playback (`videos`);
 - `fixOf(err, { endpoint?, consoleUrl? })`: the next step the engine suggests for an error, ready to show;
-- `userFromJwt` for server code, plus a typed stub for search, which is still on the way.
+- `userFromJwt` for server code;
+- `search(client, { databaseId, collectionId, vector, filters?, limit? })`: similarity search over a vector attribute, closest first (`{ document, distance, score }`). You compute the query embedding; search by plain text is not available yet.
 
 ## Install and use
 
@@ -417,6 +418,24 @@ const why = await m.explainSuppression('ana@example.com'); // why, since when, w
 | `settings()` / `updateSettings({ bodyDays?, sms?: { dailyCap }, whatsapp?: { dailyCap } })` | How long bodies are kept for resending (0–30 days; 0 removes them at delivery) and the daily spend cap per channel, up to your plan's. |
 
 `e164(raw)` normalizes a number the same way the engine does (`null` when it is not one).
+
+### Scheduled jobs that run once (server)
+
+An app can run in more than one container at a time: while a new deployment starts, or when Zarpa adds a container under load. A `Bun.cron` job would then fire in each of them. `cron` claims every run from the engine first, so only one container runs it:
+
+```ts
+import { cron, claimRun } from '@zarpa/sdk/server';
+
+// Bun 1.3.11 or later (Bun.cron). Every 15 minutes, in one container.
+cron('*/15 * * * *', 'renew-subscriptions', async () => {
+  await renewDueSubscriptions();
+});
+
+// Your own scheduler (Node): claim, then run.
+if (await claimRun('daily-report')) await sendDailyReport();
+```
+
+A claim is `(name, minute)`; the first container to claim it runs the job. When the claim itself fails, `cron` skips that run (the safe choice for charges) and calls `onError`. Outside Zarpa (no `ZARPA_APP_IDENTITY`) every claim is `true`.
 
 ### Rooms
 

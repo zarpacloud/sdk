@@ -9,6 +9,10 @@
   - `@zarpa/sdk/server`: `issueRoomTicket`, `submitScore` and `createParty`, with a key.
   - `rooms.join` accepts `ticket`, sent with the first join only.
   - New `RoomErrorCode.QUEUE_TIMEOUT` and `RoomErrorCode.CANCELLED`.
+- **`search(client, req)`** is no longer a stub: similarity search over a vector attribute (`POST /v1/zarpa/search`) with your own query embedding (`vector`), optional `attribute`, `metric` (`cosine`, `dot`, `euclidean`), `filters` and `limit` (1–100). Hits are `{ document, distance, score }`, closest first. A request with only `query` (plain text) still rejects with `ZarpaUnavailableError('search')`. `SearchHit` gains `distance`; `scoreOf` is exported.
+- Needs a Zarpa engine with vector attributes (engine PR #45).
+- **`claimRun(name, { slot? })`** and **`cron(schedule, name, fn)`** (server entry): scheduled jobs run in one container only. An app can run in more than one container at a time (a new deployment starting while the old one still serves, or an extra container under load), so each run claims `(name, minute)` from the engine first; the first claim wins. `cron` wraps `Bun.cron` (Bun 1.3.11 or later) and skips a run whose claim fails. Outside Zarpa every claim is `true`.
+- Needs a Zarpa engine with run claims (`POST /v1/apps/claims`, engine branch `feat/bun-runtime`).
 - **Security:** `fixOf` keeps a `run` command through npx only as `npx @zarpa/cli …` (or a plain `zarpa …`). `npx zarpa …` is dropped: the unscoped npm name `zarpa` is not Zarpa's, so showing it could lead someone to run another party's package.
 
 ## 0.4.0

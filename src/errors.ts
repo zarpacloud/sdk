@@ -25,7 +25,7 @@ export type ZarpaFeature = 'search';
 
 /** Engine piece that brings each not-yet-shipped feature (customer words, no internal names). */
 const FEATURE_PIECE: Record<ZarpaFeature, string> = {
-  search: 'full-text search',
+  search: 'server-side embeddings',
 };
 
 /** A feature whose engine side has not shipped yet. */

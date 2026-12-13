@@ -84,7 +84,8 @@ export { privacy, ReauthRequiredError, REAUTH_REQUIRED, DELETION_PENDING } from 
 export type { AccountExport, DeleteAccountOptions, ExportedDocument, ExportedFile } from './privacy.js';
 export type { EngineClientInput, EngineClientLike } from './engine-call.js';
 export { search } from './search.js';
-export type { SearchHit, SearchRequest } from './search.js';
+export { scoreOf } from './search.js';
+export type { SearchHit, SearchMetric, SearchRequest } from './search.js';
 export { fixOf } from './fix.js';
 export type { Fix, FixKind, FixOfOptions } from './fix.js';
 export { videos, JWT_HEADER } from './videos.js';
