@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Security:** `fixOf` keeps a `run` command through npx only as `npx @zarpa/cli …` (or a plain `zarpa …`). `npx zarpa …` is dropped: the unscoped npm name `zarpa` is not Zarpa's, so showing it could lead someone to run another party's package.
+
 ## 0.4.0
 
 - **`messaging(client).sendEmail(input)`** (server entry) sends mail through the project's own providers in Zarpa:
