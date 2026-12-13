@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`rpc(client, { database? })`**: a typed client of the engine's RPC API (`POST /api/rpc`, one endpoint with the action in the body). `describe`, `search` (Odoo-style `filter` domain with `&`, `|`, `!`, plus `fields`, `order`, `limit`, `offset`, `total`), `read`, `count`, `create` (one or a list), `update` and `delete` (one id or several), `run` (a function execution) and `batch(calls, { atomic })` with the `op.*` builders. Refusals are `ZarpaError` with the engine's `status` and `type`. Works with the browser and the server client; it adds no credential. Needs a Zarpa engine with `/api/rpc`.
 - **Multiplayer games (authoritative rooms).** Needs a Zarpa engine with multiplayer phase 1B.
   - `game.join(client, roomId, { ticket?, meta?, predict? })` joins a room whose rule has `authority: "worker"`. It gives you the merged world (`entities`), `input(data)` with an automatic `seq` that keeps growing across reconnects, optional client prediction (`predicted()`, `pending()`), and the events `world`, `change`, `rejected` (4422 and other input refusals, with the `seq`), `paused`, `resumed`, `message` and `left`. After a resume the full world replaces the old one.
   - `game.queue(client, queueId, { region?, party? })` (matchmaking, then join with the ticket), `game.lobbies`, `game.watchBoard` (live top of a leaderboard), and `game.leaderboard` and `game.rank` (REST).

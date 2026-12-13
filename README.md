@@ -174,6 +174,27 @@ The Zarpa API serves the `Databases` document routes, which the client marks `@d
 
 `ID`, `Query`, `Permission`, `Role` and `Models` come from the same package.
 
+### The RPC API (one endpoint, the action in the body)
+
+`rpc(client)` talks to `POST /api/rpc`. Filters are Odoo-style domains: `[field, operator, value]` terms ANDed, with the prefix operators `&`, `|` and `!`.
+
+```ts
+import { rpc } from '@zarpa/sdk';
+
+const api = rpc(client, { database: 'shop' });
+const { records, total } = await api.search<Order>('orders', {
+  filter: ['|', ['status', '=', 'paid'], ['total', '>', 100]],
+  fields: ['status', 'total'],
+  order: 'total desc',
+  limit: 50,
+  total: true,
+});
+// Several calls in one transaction: all or nothing.
+await api.batch([api.op.create('orders', { title: 'Mug' }), api.op.update('orders', 'o1', { paid: true })], { atomic: true });
+```
+
+Operators: `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`, `like`, `ilike`, `not like`, `not ilike`, `=like`, `=ilike`, `contains`, `not contains`. A batch holds up to 20 calls; an atomic batch cannot run a function (`run`). Permissions are the same as for the other APIs.
+
 ### Sign in with Google, GitHub or Microsoft (OAuth2)
 
 The Zarpa API serves OAuth2 routes for Google, GitHub and Microsoft (others answer `501`). Use the **token flow**: it needs no cookie at all, so it works across domains, in apps and from a server. The engine validates its callback with a server-signed state, lets each flow complete once, and sends the browser to your `success` URL with `?userId=&secret=&state=`; the secret is good once, for 60 seconds.
