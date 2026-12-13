@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, test } from 'vitest';
+import { importGraph } from './import-graph.js';
 import * as browser from '../src/index.js';
 import { createBrowserClient, files, ZarpaConfigError } from '../src/index.js';
 import * as server from '../src/server.js';
@@ -125,17 +126,7 @@ describe('files.signedUrl (server)', () => {
     expect(typeof server.files.revokeSignedUrls).toBe('function');
     expect(typeof server.files.tokenUrl).toBe('function');
     // The browser entry's import graph never reaches the signing helper.
-    const seen = new Set<string>();
-    const queue = ['index.ts'];
-    while (queue.length) {
-      const f = queue.pop()!;
-      if (seen.has(f)) continue;
-      seen.add(f);
-      const src = readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
-      for (const [, spec] of src.matchAll(/(?:from|import)\s*['"]([^'"]+)['"]/g)) {
-        if (spec!.startsWith('./')) queue.push(spec!.slice(2).replace(/\.js$/, '.ts'));
-      }
-    }
+    const { files: seen } = importGraph('index.ts');
     expect(seen.has('files.ts')).toBe(true);
     expect(seen.has('files-server.ts')).toBe(false);
   });

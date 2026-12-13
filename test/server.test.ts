@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { importGraph } from './import-graph.js';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { format, inspect } from 'node:util';
@@ -461,19 +462,11 @@ describe('browser boundary', () => {
   }
 
   test('the browser entry never reaches server code or node-appwrite', () => {
-    const seen = new Set<string>();
-    const queue = ['index.ts'];
-    while (queue.length) {
-      const f = queue.pop()!;
-      if (seen.has(f)) continue;
-      seen.add(f);
-      for (const spec of importsOf(f)) {
-        expect(spec, `${f} imports ${spec}`).not.toMatch(/node-appwrite|server|node:/);
-        if (spec.startsWith('./')) queue.push(spec.slice(2).replace(/\.js$/, '.ts'));
-      }
-    }
-    expect(seen).toContain('collection.ts');
-    expect([...seen].some((f) => f.startsWith('server'))).toBe(false);
+    const { files, imports } = importGraph('index.ts');
+    for (const { file, spec } of imports) expect(spec, `${file} imports ${spec}`).not.toMatch(/node-appwrite|server|node:/);
+    expect(files).toContain('collection.ts');
+    expect(files).toContain('game/match.ts');
+    expect([...files].some((f) => /(^|\/)server/.test(f))).toBe(false);
   });
 
   test('package exports send browser builds of ./server to the guard', () => {
