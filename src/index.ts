@@ -52,6 +52,7 @@ export type {
   RoomStateSnapshot,
   RoomStatus,
   ServerSender,
+  SocketOptions,
   WebSocketCtor,
   WebSocketLike,
 } from './rooms.js';
