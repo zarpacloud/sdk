@@ -102,6 +102,12 @@ export interface RoomJoinOptions {
    * one Node process, each its own member).
    */
   connection?: string;
+  /**
+   * A room ticket (`zrt_…`) from matchmaking or from your server
+   * (`issueRoomTicket`). Sent with the first join only: a ticket admits one
+   * entry, and later re-joins resume the seat instead. Never logged.
+   */
+  ticket?: string;
 }
 
 export interface RoomSendOptions {
@@ -178,7 +184,7 @@ export function backoffDelay(attempt: number, random: () => number = Math.random
 
 // ------------------------------------------------------------------ helpers --
 
-type Json = Record<string, unknown>;
+export type Json = Record<string, unknown>;
 type Listener = (...args: any[]) => void;
 
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -211,7 +217,7 @@ function copyData(src: Json): Json {
   return out;
 }
 
-function report(err: unknown): void {
+export function report(err: unknown): void {
   // A listener's bug must not break the protocol loop.
   const g = globalThis as { reportError?: (e: unknown) => void };
   if (typeof g.reportError === 'function') g.reportError(err);
@@ -255,8 +261,36 @@ function sessionOf(client: ClientLike): string {
 
 // ------------------------------------------------------------------- socket --
 
+/**
+ * A socket-level subscriber (game queues, leaderboard watches, one-shot
+ * commands): it keeps the shared socket open while attached and hears the
+ * frames that are not about a room (`matched`, `queue`, `board`).
+ */
+export interface SocketListener {
+  onFrame(type: string, d: Json): void;
+  /** The connection is back (not called for the first connection). */
+  onReconnected(): void;
+  onDisconnected(): void;
+  /** The socket ended for good (signed out, policy close): `code` is the rejection code. */
+  finish(reason: string, code: number): void;
+}
+
+/**
+ * Extension points a room joined by another module (the game client) uses.
+ * Internal: not exported from the package entries.
+ */
+export interface RoomHooks {
+  /** Every join answer (first join and re-joins), before listeners hear about the resync. */
+  snapshot?(d: Json, resync: boolean): void;
+  /** Room frames this module does not handle itself: `world`, `paused`, `resumed`. */
+  frame?(type: string, d: Json): void;
+  /** A room error with its raw frame (its `ref` included); true when handled. */
+  error?(err: ZarpaRoomError, d: Json): boolean;
+}
+
 interface Op {
-  room: string;
+  /** The room the command is about; absent for socket-level commands (queues, boards, lobbies). */
+  room?: string;
   resolve: (data: Json) => void;
   reject: (err: ZarpaRoomError) => void;
   timer?: ReturnType<typeof setTimeout>;
@@ -273,8 +307,10 @@ type Phase = 'idle' | 'connecting' | 'authenticating' | 'ready' | 'waiting' | 'c
 const sockets = new Map<string, RoomSocket>();
 
 /** One shared WebSocket per (endpoint, project, credential), carrying every room joined through it. */
-class RoomSocket {
+export class RoomSocket {
   readonly rooms = new Map<string, RoomImpl<any, any>>();
+  /** Socket-level subscribers (game queues and leaderboard watches): they keep the socket open. */
+  readonly listeners = new Set<SocketListener>();
   readonly timeoutMs: number;
   readonly maxQueue: number;
   #ws: WebSocketLike | null = null;
@@ -310,6 +346,26 @@ class RoomSocket {
 
   get ready(): boolean {
     return this.#phase === 'ready' && this.#ws !== null && this.#ws.readyState === OPEN;
+  }
+
+  /** Ended for good (signed out, policy close): new commands are refused. */
+  get closed(): boolean {
+    return this.#phase === 'closed';
+  }
+
+  get #idle(): boolean {
+    return this.rooms.size === 0 && this.listeners.size === 0;
+  }
+
+  /** Adds a socket-level subscriber; it hears frames that are not about a room. */
+  attach(l: SocketListener): void {
+    this.listeners.add(l);
+  }
+
+  /** Removes a subscriber; the last user of the socket closes it. */
+  detach(l: SocketListener): void {
+    this.listeners.delete(l);
+    if (this.#idle) this.#dispose();
   }
 
   /** Writes a command now, or queues it (bounded) until the connection is ready. */
@@ -414,10 +470,15 @@ class RoomSocket {
       case 'message':
       case 'state':
       case 'left':
+      case 'world':
+      case 'paused':
+      case 'resumed':
         if (typeof d.room === 'string') this.rooms.get(d.room)?.onFrame(frame.type, d);
         return;
       default:
-        return; // `pong` and frame types newer than this client
+        // `matched`, `queue`, `board`; `pong` and newer frame types are ignored by every listener.
+        for (const l of [...this.listeners]) l.onFrame(frame.type, d);
+        return;
     }
   }
 
@@ -441,7 +502,7 @@ class RoomSocket {
       return this.#onReady(null);
     }
     const room = typeof d.room === 'string' ? this.rooms.get(d.room) : undefined;
-    if (room) return room.onError(err);
+    if (room) return room.onError(err, d);
     // Kept as the reason when a policy close (1008) follows.
     this.#lastError = err.message;
   }
@@ -471,6 +532,7 @@ class RoomSocket {
     this.#ping = setInterval(() => this.fire({ type: 'ping', data: {} }), PING_MS);
     // Re-joins first, then whatever was queued while the connection was down.
     for (const room of [...this.rooms.values()]) room.onReconnected();
+    for (const l of [...this.listeners]) l.onReconnected();
     const queue = this.#queue;
     this.#queue = [];
     for (const out of queue) this.#write(out);
@@ -520,7 +582,8 @@ class RoomSocket {
       return;
     }
     for (const room of [...this.rooms.values()]) room.onDisconnected();
-    if (this.rooms.size === 0) return this.#dispose();
+    for (const l of [...this.listeners]) l.onDisconnected();
+    if (this.#idle) return this.#dispose();
     this.#phase = 'waiting';
     this.#retry = setTimeout(() => {
       this.#retry = undefined;
@@ -535,6 +598,9 @@ class RoomSocket {
     this.#queue = [];
     for (const out of queue) out.op?.reject(new ZarpaRoomError(code, reason, { room: out.op.room }));
     for (const room of [...this.rooms.values()]) room.finish(reason);
+    const listeners = [...this.listeners];
+    this.listeners.clear();
+    for (const l of listeners) l.finish(reason, code);
     this.#dispose();
   }
 
@@ -546,7 +612,7 @@ class RoomSocket {
       this.#queue = this.#queue.filter((o) => o.msg.data.room !== roomId);
       for (const o of mine) o.op?.reject(leftError(roomId));
     }
-    if (this.rooms.size === 0) this.#dispose();
+    if (this.#idle) this.#dispose();
   }
 
   #dispose(): void {
@@ -572,7 +638,7 @@ class RoomSocket {
 
 type JoinPhase = 'joining' | 'joined' | 'rejoining' | 'reconnecting' | 'left';
 
-class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
+export class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
   readonly id: string;
   #socket: RoomSocket;
   #phase: JoinPhase = 'joining';
@@ -589,11 +655,27 @@ class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
   #retry: ReturnType<typeof setTimeout> | undefined;
   #listeners = new Map<string, Set<Listener>>();
   #status: RoomStatus = 'connected';
+  // Single use: sent with the first join, then dropped (re-joins resume the seat).
+  #ticket: string | undefined;
+  #hooks: RoomHooks;
 
-  constructor(socket: RoomSocket, id: string, meta: Record<string, unknown>) {
+  constructor(socket: RoomSocket, id: string, meta: Record<string, unknown>, ticket?: string, hooks: RoomHooks = {}) {
     this.#socket = socket;
     this.id = id;
     this.#meta = meta;
+    this.#ticket = ticket;
+    this.#hooks = hooks;
+  }
+
+  /** Joined and connected: a frame written now reaches the room. */
+  get live(): boolean {
+    return this.#phase === 'joined' && this.#socket.ready;
+  }
+
+  /** Writes a room frame without waiting for an answer; false when it was dropped (not joined or connection down). */
+  fire(type: string, data: Json): boolean {
+    if (this.#phase !== 'joined') return false;
+    return this.#socket.fire({ type, data: { ...data, room: this.id } });
   }
 
   get self(): RoomMember {
@@ -658,7 +740,10 @@ class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
         () => fail(new ZarpaRoomError(RoomErrorCode.TIMEOUT, 'The engine did not answer in time.', { room: this.id })),
         this.#socket.timeoutMs,
       );
-      this.#socket.post({ msg: { type: 'join', data: { room: this.id, meta: this.#meta } }, op });
+      const data: Json = { room: this.id, meta: this.#meta };
+      if (this.#ticket !== undefined) data.ticket = this.#ticket;
+      this.#ticket = undefined;
+      this.#socket.post({ msg: { type: 'join', data }, op });
     });
   }
 
@@ -745,6 +830,7 @@ class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
     const oldVersion = this.#version;
     this.#version = version;
     this.#data = data;
+    this.#hooks.snapshot?.(d, resync);
     if (!resync) return;
 
     // After a reconnect the snapshot replaces what this client had: tell listeners what changed.
@@ -809,10 +895,13 @@ class RoomImpl<M, S extends Record<string, unknown>> implements Room<M, S> {
         // forbidden, full, closed, kicked, or resumed by another connection.
         this.finish(typeof d.reason === 'string' ? d.reason : 'left');
         return;
+      default:
+        this.#hooks.frame?.(type, d);
     }
   }
 
-  onError(err: ZarpaRoomError): void {
+  onError(err: ZarpaRoomError, d: Json = {}): void {
+    if (this.#hooks.error?.(err, d)) return;
     const notJoined = err.code === NOT_JOINED_CODE || (err.code === 4403 && err.message === NOT_JOINED_MESSAGE);
     if (notJoined && this.#phase === 'joined') {
       // The engine no longer has this connection in the room.
@@ -937,15 +1026,22 @@ async function join<M = unknown, S extends Record<string, unknown> = Record<stri
   roomId: string,
   opts: RoomJoinOptions = {},
 ): Promise<Room<M, S>> {
+  return joinRoom<M, S>(client, roomId, opts);
+}
+
+/** Options that pick (or open) a shared socket. */
+export type SocketOptions = Pick<RoomJoinOptions, 'WebSocket' | 'timeoutMs' | 'maxQueue' | 'connection'>;
+
+// A room ticket: `zrt_<payload>.<signature>`, both base64url.
+const TICKET_RE = /^zrt_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const MAX_TICKET_CHARS = 4096;
+
+/** The shared socket for this client's endpoint, project and credential (created when missing). */
+export function socketFor(client: ClientLike, opts: SocketOptions = {}, what = 'rooms.join'): RoomSocket {
   const Ctor = opts.WebSocket ?? (globalThis as { WebSocket?: WebSocketCtor }).WebSocket;
   if (!Ctor) {
-    throw new ZarpaConfigError('rooms.join needs a WebSocket and this runtime has none: pass { WebSocket } (for example from the "ws" package).');
+    throw new ZarpaConfigError(`${what} needs a WebSocket and this runtime has none: pass { WebSocket } (for example from the "ws" package).`);
   }
-  if (typeof roomId !== 'string' || !ROOM_ID_RE.test(roomId)) {
-    throw new ZarpaRoomError(1003, 'Invalid room: a valid room id is required.');
-  }
-  const meta = opts.meta ?? {};
-  if (!isObj(meta)) throw new ZarpaRoomError(1003, 'Invalid meta: an object is required.', { room: roomId });
   // Refuses plain http to a remote host: the session or JWT would travel in clear text.
   const endpoint = normalizeEndpoint(client.config.endpoint, 'endpoint');
   // Throws before any connection when the client carries a secret key where the publishable one belongs.
@@ -963,8 +1059,30 @@ async function join<M = unknown, S extends Record<string, unknown> = Record<stri
     );
     sockets.set(key, socket);
   }
+  return socket;
+}
+
+/** `rooms.join` with the extension points the game client uses. Internal. */
+export async function joinRoom<M = unknown, S extends Record<string, unknown> = Record<string, unknown>>(
+  client: ClientLike,
+  roomId: string,
+  opts: RoomJoinOptions,
+  hooks?: RoomHooks,
+  what = 'rooms.join',
+): Promise<RoomImpl<M, S>> {
+  if (typeof roomId !== 'string' || !ROOM_ID_RE.test(roomId)) {
+    throw new ZarpaRoomError(1003, 'Invalid room: a valid room id is required.');
+  }
+  const meta = opts.meta ?? {};
+  if (!isObj(meta)) throw new ZarpaRoomError(1003, 'Invalid meta: an object is required.', { room: roomId });
+  const { ticket } = opts;
+  // Fixed text: the ticket is a bearer credential and is never echoed.
+  if (ticket !== undefined && (typeof ticket !== 'string' || ticket.length > MAX_TICKET_CHARS || !TICKET_RE.test(ticket))) {
+    throw new ZarpaRoomError(1003, 'Invalid ticket.', { room: roomId });
+  }
+  const socket = socketFor(client, opts, what);
   if (socket.rooms.has(roomId)) throw new ZarpaRoomError(1003, 'Already in this room.', { room: roomId });
-  const room = new RoomImpl<M, S>(socket, roomId, meta);
+  const room = new RoomImpl<M, S>(socket, roomId, meta, ticket, hooks);
   socket.rooms.set(roomId, room);
   await room.start();
   return room;

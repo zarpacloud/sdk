@@ -53,6 +53,10 @@ export const RoomErrorCode = {
   QUEUE_FULL: -3,
   /** The room was left (by `leave()`, a `left` frame or a 1008 close). */
   LEFT: -4,
+  /** A matchmaking queue found no match before the queue's `timeoutSeconds`. */
+  QUEUE_TIMEOUT: -5,
+  /** The caller cancelled (a matchmaking queue). */
+  CANCELLED: -6,
 } as const;
 
 /** A room command the engine (or the SDK, with a negative code) refused. */
