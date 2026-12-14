@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - **`rpc(client, { database? })`**: a typed client of the engine's RPC API (`POST /api/rpc`, one endpoint with the action in the body). `describe`, `search` (Odoo-style `filter` domain with `&`, `|`, `!`, plus `fields`, `order`, `limit`, `offset`, `total`), `read`, `count`, `create` (one or a list), `update` and `delete` (one id or several), `run` (a function execution) and `batch(calls, { atomic })` with the `op.*` builders. Refusals are `ZarpaError` with the engine's `status` and `type`. Works with the browser and the server client; it adds no credential. Needs a Zarpa engine with `/api/rpc`.
 - **Multiplayer games (authoritative rooms).** Needs a Zarpa engine with multiplayer phase 1B.
