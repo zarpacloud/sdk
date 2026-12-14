@@ -86,6 +86,21 @@ export type { EngineClientInput, EngineClientLike } from './engine-call.js';
 export { search } from './search.js';
 export { scoreOf } from './search.js';
 export type { SearchHit, SearchMetric, SearchRequest } from './search.js';
+export { rpc, rpcUrl, RPC_ACTIONS, RPC_MAX_CALLS } from './rpc.js';
+export type {
+  RpcAction,
+  RpcCall,
+  RpcClient,
+  RpcDocument,
+  RpcDomain,
+  RpcItem,
+  RpcOperator,
+  RpcOptions,
+  RpcTerm,
+  RpcValue,
+  RpcSearchParams,
+  RpcWriteOptions,
+} from './rpc.js';
 export { fixOf } from './fix.js';
 export type { Fix, FixKind, FixOfOptions } from './fix.js';
 export { videos, JWT_HEADER } from './videos.js';
